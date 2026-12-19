@@ -1,0 +1,167 @@
+name: Reusable Apple TestFlight Upload (Zero-Cert-Leak)
+
+on:
+  workflow_call:
+    inputs:
+      platform:
+        description: "Target platform: ios, tvos, or macos"
+        required: true
+        type: string
+      project:
+        description: "Path to .xcodeproj (mutually exclusive with workspace)"
+        required: false
+        type: string
+        default: ""
+      workspace:
+        description: "Path to .xcworkspace (mutually exclusive with project)"
+        required: false
+        type: string
+        default: ""
+      scheme:
+        description: "Xcode scheme to archive"
+        required: true
+        type: string
+      configuration:
+        description: "Build configuration"
+        required: false
+        type: string
+        default: "Release"
+      export_options_plist:
+        description: "Path to ExportOptions-AppStore.plist"
+        required: true
+        type: string
+      team_id:
+        description: "Apple Developer Team ID"
+        required: false
+        type: string
+        default: "666HGMV2LU"
+      runner:
+        description: "GitHub Actions macOS runner label"
+        required: false
+        type: string
+        default: "macos-15"
+      pre_archive_cmd:
+        description: "Optional shell command to run before archiving (e.g. xcodegen generate)"
+        required: false
+        type: string
+        default: ""
+      xcode_version:
+        description: "Optional Xcode version for maxim-lobanov/setup-xcode"
+        required: false
+        type: string
+        default: ""
+    secrets:
+      APP_STORE_CONNECT_API_KEY_ID:
+        required: true
+      APP_STORE_CONNECT_ISSUER_ID:
+        required: true
+      APP_STORE_CONNECT_API_KEY_BASE64:
+        required: true
+
+jobs:
+  testflight:
+    name: Archive & Upload (${{ inputs.platform }} / ${{ inputs.scheme }})
+    runs-on: ${{ inputs.runner }}
+    env:
+      APPLE_TEAM_ID: ${{ inputs.team_id }}
+      ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+      ASC_KEY_B64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Select Xcode
+        if: inputs.xcode_version != ''
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: ${{ inputs.xcode_version }}
+
+      - name: Run pre-archive command
+        if: inputs.pre_archive_cmd != ''
+        run: ${{ inputs.pre_archive_cmd }}
+
+      - name: Validate inputs and signing mode
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${ASC_KEY_ID:?Missing APP_STORE_CONNECT_API_KEY_ID}"
+          : "${ASC_ISSUER_ID:?Missing APP_STORE_CONNECT_ISSUER_ID}"
+          : "${ASC_KEY_B64:?Missing APP_STORE_CONNECT_API_KEY_BASE64}"
+          case "${{ inputs.platform }}" in
+            ios|tvos|macos) ;;
+            *) echo "Unsupported platform: ${{ inputs.platform }}" >&2; exit 1 ;;
+          esac
+          if [[ -z "${{ inputs.project }}" && -z "${{ inputs.workspace }}" ]]; then
+            echo "Provide either project or workspace input" >&2
+            exit 1
+          fi
+          xcodebuild -version
+
+      - name: Archive (unsigned/ad-hoc, no portal cert creation)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/build"
+          CONTAINER_ARGS=()
+          if [[ -n "${{ inputs.workspace }}" ]]; then
+            CONTAINER_ARGS+=(-workspace "${{ inputs.workspace }}")
+          else
+            CONTAINER_ARGS+=(-project "${{ inputs.project }}")
+          fi
+
+          SIGN_ARGS=()
+          case "${{ inputs.platform }}" in
+            ios)
+              DEST="generic/platform=iOS"
+              SIGN_ARGS+=(CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="")
+              ;;
+            tvos)
+              DEST="generic/platform=tvOS"
+              SIGN_ARGS+=(CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="")
+              ;;
+            macos)
+              DEST="generic/platform=macOS"
+              SIGN_ARGS+=(CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="-")
+              ;;
+          esac
+
+          xcodebuild archive \
+            "${CONTAINER_ARGS[@]}" \
+            -scheme "${{ inputs.scheme }}" \
+            -configuration "${{ inputs.configuration }}" \
+            -destination "$DEST" \
+            -archivePath "$RUNNER_TEMP/build/App.xcarchive" \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+            "${SIGN_ARGS[@]}"
+
+      - name: Export & Upload to TestFlight (ASC API Cloud-Managed Signing)
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          KEY_PATH="$RUNNER_TEMP/AuthKey_${ASC_KEY_ID}.p8"
+          printf '%s' "$ASC_KEY_B64" | base64 --decode > "$KEY_PATH"
+
+          PLIST_PATH="$RUNNER_TEMP/ExportOptions-AppStore.plist"
+          cp "${{ inputs.export_options_plist }}" "$PLIST_PATH"
+          /usr/bin/plutil -replace teamID -string "$APPLE_TEAM_ID" "$PLIST_PATH"
+          /usr/bin/plutil -replace signingStyle -string "automatic" "$PLIST_PATH"
+          /usr/bin/plutil -replace method -string "app-store-connect" "$PLIST_PATH"
+          /usr/bin/plutil -replace destination -string "upload" "$PLIST_PATH"
+
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/build/App.xcarchive" \
+            -exportOptionsPlist "$PLIST_PATH" \
+            -exportPath "$RUNNER_TEMP/export" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$KEY_PATH" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+
+      - name: Clean up ASC API key
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/AuthKey_"*.p8 "$RUNNER_TEMP/ExportOptions-AppStore.plist"
