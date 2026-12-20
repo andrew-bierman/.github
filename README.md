@@ -1,29 +1,12 @@
-# Shared GitHub Actions Workflows (`andrew-bierman/.github`)
+# Reusable GitHub Actions Workflows
 
-Canonical reusable workflows for `andrew-bierman` repositories. Contains **zero secrets**.
+Shared `workflow_call` templates. Contains no secrets or account-specific values.
 
-## `apple-testflight.yml` (Zero-Cert-Leak ASC API Signing)
+## `apple-testflight.yml`
 
-Archives **unsigned** (iOS/tvOS) or **ad-hoc** (macOS) with **no** `-allowProvisioningUpdates` so ephemeral GitHub Actions runners never mint and leak new `Apple Development` certificates, then exports and uploads to App Store Connect / TestFlight using Apple Cloud-Managed automatic distribution signing (`destination: upload`, `method: app-store-connect`, `signingStyle: automatic`).
-
-### Required Repository Secrets
-
-Sync from `~/.config/apple-release/` using `apple-signing` (in `andrew-bierman/dotfiles`):
-
-```sh
-apple-signing sync andrew-bierman/<repo>
-# Or for direct Developer ID macOS distribution + notarization:
-apple-signing sync --direct-dist andrew-bierman/<repo>
-```
-
-### Example Caller
+Archives unsigned (iOS/tvOS) or ad-hoc (macOS) and exports/uploads using an App Store Connect API key (`secrets: APP_STORE_CONNECT_API_KEY_ID`, `APP_STORE_CONNECT_ISSUER_ID`, `APP_STORE_CONNECT_API_KEY_BASE64`).
 
 ```yaml
-name: TestFlight
-
-on:
-  workflow_dispatch:
-
 jobs:
   upload:
     uses: andrew-bierman/.github/.github/workflows/apple-testflight.yml@main
@@ -32,5 +15,6 @@ jobs:
       project: MyApp.xcodeproj
       scheme: MyApp
       export_options_plist: App/ExportOptions-AppStore.plist
+      team_id: YOUR_TEAM_ID
     secrets: inherit
 ```

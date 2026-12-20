@@ -32,9 +32,8 @@ on:
         type: string
       team_id:
         description: "Apple Developer Team ID"
-        required: false
+        required: true
         type: string
-        default: "666HGMV2LU"
       runner:
         description: "GitHub Actions macOS runner label"
         required: false
