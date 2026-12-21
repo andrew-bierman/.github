@@ -140,9 +140,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          umask 077
           KEY_PATH="$RUNNER_TEMP/AuthKey_${ASC_KEY_ID}.p8"
-          printf '%s' "$ASC_KEY_B64" | base64 --decode > "$KEY_PATH"
+          # Only the key file is private. A process-wide umask 077 makes the macOS .pkg's files
+          # owner-only, which App Store Connect rejects ("files only readable by the root user").
+          (umask 077 && printf '%s' "$ASC_KEY_B64" | base64 --decode > "$KEY_PATH")
 
           PLIST_PATH="$RUNNER_TEMP/ExportOptions-AppStore.plist"
           cp "${{ inputs.export_options_plist }}" "$PLIST_PATH"
