@@ -1,0 +1,121 @@
+name: Reusable App Store Connect Submit
+
+on:
+  workflow_call:
+    inputs:
+      platforms:
+        description: "ios, macos, tvos, a comma list, both (ios,macos) or all configured platforms"
+        required: false
+        type: string
+        default: "ios"
+      status_only:
+        description: "Only print App Store Connect status; change nothing"
+        required: false
+        type: boolean
+        default: false
+      upload_screenshots:
+        description: "Replace the store screenshots of the selected platform(s)"
+        required: false
+        type: boolean
+        default: false
+      submit_for_review:
+        description: "Submit the selected platform version(s) for App Review"
+        required: false
+        type: boolean
+        default: false
+      config_path:
+        description: "App config JSON, relative to the caller repository's root"
+        required: false
+        type: string
+        default: ".github/asc-submit.json"
+      app_dir:
+        description: "Folder that paths inside the config are relative to"
+        required: false
+        type: string
+        default: "."
+    secrets:
+      APP_STORE_CONNECT_API_KEY_ID:
+        required: true
+      APP_STORE_CONNECT_ISSUER_ID:
+        required: true
+      APP_STORE_CONNECT_API_KEY_BASE64:
+        required: true
+      ASC_REVIEW_FIRST_NAME:
+        required: false
+      ASC_REVIEW_LAST_NAME:
+        required: false
+      ASC_REVIEW_EMAIL:
+        required: false
+      ASC_REVIEW_PHONE:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  asc-submit:
+    name: App Store Connect (${{ inputs.platforms }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency:
+      group: asc-submit-${{ github.repository }}
+      cancel-in-progress: false
+    steps:
+      - name: Checkout app
+        uses: actions/checkout@v4
+        with:
+          path: app
+          persist-credentials: false
+
+      # github.workflow_ref names the caller's workflow here, so it cannot select this repo's ref.
+      - name: Checkout shared scripts
+        uses: actions/checkout@v4
+        with:
+          repository: andrew-bierman/.github
+          ref: main
+          path: shared
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: false
+
+      - name: Update App Store Connect
+        shell: bash
+        env:
+          APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_API_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
+          ASC_REVIEW_FIRST_NAME: ${{ secrets.ASC_REVIEW_FIRST_NAME }}
+          ASC_REVIEW_LAST_NAME: ${{ secrets.ASC_REVIEW_LAST_NAME }}
+          ASC_REVIEW_EMAIL: ${{ secrets.ASC_REVIEW_EMAIL }}
+          ASC_REVIEW_PHONE: ${{ secrets.ASC_REVIEW_PHONE }}
+          PLATFORMS: ${{ inputs.platforms }}
+          STATUS_ONLY: ${{ inputs.status_only }}
+          UPLOAD_SCREENSHOTS: ${{ inputs.upload_screenshots }}
+          SUBMIT_FOR_REVIEW: ${{ inputs.submit_for_review }}
+          CONFIG_PATH: ${{ inputs.config_path }}
+          APP_DIR: ${{ inputs.app_dir }}
+        run: |
+          set -euo pipefail
+          : "${APP_STORE_CONNECT_API_KEY_ID:?Missing secret}"
+          : "${APP_STORE_CONNECT_ISSUER_ID:?Missing secret}"
+          : "${APP_STORE_CONNECT_API_KEY_BASE64:?Missing secret}"
+
+          export ASC_KEY_PATH="$RUNNER_TEMP/AuthKey_asc_submit.p8"
+          (umask 077 && printf '%s' "$APP_STORE_CONNECT_API_KEY_BASE64" | tr -d '[:space:]' | base64 --decode > "$ASC_KEY_PATH")
+          unset APP_STORE_CONNECT_API_KEY_BASE64
+
+          ARGS=(--config "app/$CONFIG_PATH" --root "app/$APP_DIR" --platforms "$PLATFORMS")
+          if [[ "$STATUS_ONLY" == "true" ]]; then ARGS+=(--status-only); fi
+          if [[ "$UPLOAD_SCREENSHOTS" == "true" ]]; then ARGS+=(--upload-screenshots); fi
+          if [[ "$SUBMIT_FOR_REVIEW" == "true" ]]; then ARGS+=(--submit); fi
+
+          uv run --no-project --with 'pyjwt>=2.9,<3' --with 'cryptography>=43' \
+            python shared/scripts/asc_submit.py "${ARGS[@]}"
+
+      - name: Clean up ASC API key
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/AuthKey_asc_submit.p8"
