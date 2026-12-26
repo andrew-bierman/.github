@@ -207,6 +207,9 @@ class ReleaseTest(RepoCase):
         self.push()
         self.assertEqual(self.release()["version"], "0.2.0")
 
+    def test_a_commit_cannot_put_a_runner_command_in_the_log(self) -> None:
+        self.assertNotIn("##[", self.ship("🐛 fix: ##[add-mask]x")["reason"] + self.ship("🐛 ##[add-mask]y")["reason"])
+
     def test_ships_makes_a_docs_commit_count(self) -> None:
         self.configure(ships=["src/**"])
         self.assertEqual(self.ship("🐛 fix: adopt")["version"], "0.1.0")
@@ -416,6 +419,18 @@ class FilesTest(RepoCase):
     def test_one_field_of_several_is_noticed(self) -> None:
         self.write("App.xcodeproj/project.pbxproj", "MARKETING_VERSION = 0.0.0;\nMARKETING_VERSION = 1.0;\n")
         self.assertIn("says 1.0, not 0.0.0", self.run_main("check")[2])
+
+    def test_a_pattern_that_cannot_hold_a_real_number_is_found_early(self) -> None:
+        for match in (r'"version": "(0\.0\.0)"', r'"version": "(\d\.\d\.\d)"'):
+            with self.subTest(match):
+                self.write(".github/version.json", json.dumps({**CONFIG, "files": [{"file": "package.json", "match": match}]}))
+                self.assertIn("matches nothing in package.json", self.run_main("check")[2])
+
+    def test_the_same_file_under_two_spellings_keeps_both_changes(self) -> None:
+        first, second = self.config["files"][3:]
+        self.configure(files=[first, {**second, "file": "./build.gradle"}])
+        self.assertEqual(self.run_main("stamp", "1.2.3")[0], 0)
+        self.assertEqual((self.repo / "build.gradle").read_bytes().decode(), self.gradle.format("1002003", "1.2.3"))
 
     def test_a_missing_file_or_match_is_an_error(self) -> None:
         self.write("package.json", "{}")

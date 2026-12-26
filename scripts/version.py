@@ -105,6 +105,11 @@ def commit_level(message: str) -> int:
     return PATCH
 
 
+def plain(text: str) -> str:
+    """Text from a commit, made safe to print: a runner obeys commands it finds in the log."""
+    return re.sub(r"[\x00-\x1f\x7f]", " ", text).replace("##[", "## [")
+
+
 # --- configuration ---------------------------------------------------------
 
 
@@ -187,7 +192,7 @@ def _field(value: Any, where: str) -> Field:
         raise VersionError(f"{CONFIG}: {where}.match needs exactly one capture group, not {pattern.groups}")
     if raw.get("as", "android-code") != "android-code":
         raise VersionError(f'{CONFIG}: {where}.as can only be "android-code"')
-    return Field(file, pattern, "as" in raw)
+    return Field(str(path), pattern, "as" in raw)
 
 
 def _dispatch(value: Any, where: str) -> Dispatch:
@@ -323,7 +328,7 @@ def plan(repo: Repo, target: str, config: Config) -> Plan:
     for entry in filter(None, commits.stdout.decode(errors="replace").split("\0")):
         sha, _, message = entry.partition("\n")
         if (found := commit_level(message)) > level:
-            level, reason = found, f"{sha} {message.strip().partition(chr(10))[0]}"
+            level, reason = found, f"{sha} {plain(message.strip().partition(chr(10))[0])}"
     if level == NONE and config.ships and repo.changed(base, target, config.ships):
         level, reason = PATCH, "a file listed under ships changed"
     if level == NONE:
@@ -380,6 +385,9 @@ def check(root: Path, version: Version) -> None:
             else "The tag and its files must agree."
         )
         raise VersionError(f"{'; '.join(wrong)}. {fix}")
+    if version == PLACEHOLDER:  # find a pattern that cannot hold a real number now, not after the merge
+        for sample in (config.start, (10, 20, 30)):
+            stamped(config, sample, lambda file: read_file(root, file))
 
 
 def stamp(root: Path, version: Version) -> None:
@@ -511,7 +519,7 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(release(repo, "HEAD", args.push), ensure_ascii=False, indent=2))
     except VersionError as error:
         prefix = "::error::" if os.environ.get("GITHUB_ACTIONS") == "true" else "version.py: "
-        print(prefix + str(error).replace("\n", " "), file=sys.stderr)
+        print(prefix + plain(str(error)), file=sys.stderr)
         return 1
     return 0
 
