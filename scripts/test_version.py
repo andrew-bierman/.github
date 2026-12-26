@@ -143,7 +143,8 @@ class ConfigTest(unittest.TestCase):
             "kind must be": {**CONFIG, "kind": "library"},
             "not a version": {**CONFIG, "start": "1.0"},
             "above 0.0.0": {**CONFIG, "start": "0.0.0"},
-            "at least one entry": {**CONFIG, "files": []},
+            "files must be a list": {**CONFIG, "files": None},
+            "ships must be a list with at least one entry": {**CONFIG, "ships": []},
             "files[0] has unknown keys: regex": {**CONFIG, "files": [{**one, "regex": "x"}]},
             "inside the repository": {**CONFIG, "files": [{**one, "file": "../package.json"}]},
             "exactly one capture group, not 0": {**CONFIG, "files": [{**one, "match": "version"}]},
@@ -268,6 +269,26 @@ class ReleaseTest(RepoCase):
         git(self.scratch, "clone", "--quiet", "--depth=1", f"file://{self.scratch}/remote.git", "shallow")
         with self.assertRaisesRegex(VersionError, "shallow"):
             self.release(self.scratch / "shallow")
+
+
+class TagOnlyTest(RepoCase):
+    """A tool that reads its version from the tag declares no files."""
+
+    config = {**CONFIG, "files": [], "dispatch": [{"workflow": "release.yml"}]}
+
+    def test_the_merged_commit_is_tagged(self) -> None:
+        self.assertEqual(self.run_main("check")[0], 0)
+        first = self.release()
+        merged = git(self.repo, "rev-parse", "HEAD")
+        self.assertEqual((first["tag"], first["commit"], first["created"]), ("v0.1.0", merged, True))
+        self.assertEqual(git(self.repo, "cat-file", "-t", "v0.1.0"), "tag")
+        self.assertEqual(git(self.repo, "describe"), "v0.1.0")
+
+        again = self.release()
+        self.assertEqual((again["tag"], again["created"], again["dispatch"]), ("v0.1.0", False, ["release.yml"]))
+        self.assertIsNone(self.ship("📝 docs")["tag"])
+        self.assertEqual(self.ship("🐛 fix")["tag"], "v0.1.1")
+        self.assertEqual(self.remote_tags(), ["v0.1.0", "v0.1.1"])
 
 
 class TagTest(RepoCase):
