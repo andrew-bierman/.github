@@ -474,6 +474,62 @@ class RunTest(unittest.TestCase):
         self.assertNotIn("/reviewSubmissions/done", client.paths())
         self.assertEqual(client.writes[-1][2]["data"]["attributes"], {"submitted": True})
 
+    def test_submit_waits_for_canceling_submission_to_complete(self) -> None:
+        submissions = [
+            {"id": "stale", "attributes": {"state": "UNRESOLVED_ISSUES"}},
+            {"id": "in-progress", "attributes": {"state": "CANCELING"}},
+        ]
+        client = self.client(
+            version("v1", "PREPARE_FOR_SUBMISSION"), **{"/apps/app/reviewSubmissions": submissions}
+        )
+        poll_states = iter(["CANCELING", "COMPLETE", "COMPLETE"])
+        orig_request = client.request
+
+        def request(method: str, path: str, body: dict | None = None) -> dict:
+            if method == "PATCH" and path == "/reviewSubmissions/stale":
+                orig_request(method, path, body)
+                return {"data": {"id": "stale", "attributes": {"state": "CANCELING"}}}
+            if method == "GET" and path in ("/reviewSubmissions/stale", "/reviewSubmissions/in-progress"):
+                return {"data": {"id": path.rsplit("/", 1)[-1], "attributes": {"state": next(poll_states)}}}
+            return orig_request(method, path, body)
+
+        client.request = request  # type: ignore[method-assign]
+        with mock.patch.object(asc_submit.time, "sleep"):
+            self.assertEqual(self.run_app(client, {}, "--submit"), 0)
+        self.assertEqual(client.attributes("/reviewSubmissions/stale"), {"canceled": True})
+        self.assertEqual(client.writes[-1][2]["data"]["attributes"], {"submitted": True})
+
+    def test_submit_retries_item_conflict_and_cleans_up_on_permanent_failure(self) -> None:
+        client = self.client(version("v1", "PREPARE_FOR_SUBMISSION"))
+        orig_request = client.request
+        attempts = 0
+
+        def transient_conflict(method: str, path: str, body: dict | None = None) -> dict:
+            nonlocal attempts
+            if method == "POST" and path == "/reviewSubmissionItems":
+                attempts += 1
+                if attempts == 1:
+                    raise asc_submit.ASCHttpError(409, method, path, "ITEM_PART_OF_ANOTHER_SUBMISSION")
+            return orig_request(method, path, body)
+
+        client.request = transient_conflict  # type: ignore[method-assign]
+        with mock.patch.object(asc_submit.time, "sleep"):
+            self.assertEqual(self.run_app(client, {}, "--submit"), 0)
+        self.assertEqual(attempts, 2)
+
+        client2 = self.client(version("v1", "PREPARE_FOR_SUBMISSION"))
+        orig_request2 = client2.request
+
+        def permanent_conflict(method: str, path: str, body: dict | None = None) -> dict:
+            if method == "POST" and path == "/reviewSubmissionItems":
+                raise asc_submit.ASCHttpError(409, method, path, "ITEM_PART_OF_ANOTHER_SUBMISSION")
+            return orig_request2(method, path, body)
+
+        client2.request = permanent_conflict  # type: ignore[method-assign]
+        with mock.patch.object(asc_submit.time, "sleep"), self.assertRaises(asc_submit.ASCHttpError):
+            self.run_app(client2, {}, "--submit")
+        self.assertEqual(client2.writes[-1], ("PATCH", "/reviewSubmissions/new-2", {"data": {"type": "reviewSubmissions", "id": "new-2", "attributes": {"canceled": True}}}))
+
     def test_without_submit_flag_nothing_is_submitted(self) -> None:
         client = self.client(version("v1", "PREPARE_FOR_SUBMISSION"))
         self.run_app(client, {"keywords": "x"})
