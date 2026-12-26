@@ -78,6 +78,31 @@ Check a config offline, without credentials:
 python3 scripts/asc_submit.py --root ../app --config ../app/.github/asc-submit.json --platforms all --validate
 ```
 
+## App Store screenshots (`scripts/frame_asc_screenshots.py`)
+
+Turns raw simulator captures into framed App Store Connect screenshots: backdrop gradient, caption, device bezel, at the exact display size, RGB without alpha. Shared from Cirque's framer. Each app keeps a `screenshots.json` ([example](scripts/screenshots.example.json)):
+
+| Key | Meaning |
+| --- | --- |
+| `app.name` | Names the cache folder `~/.cache/asc-screenshots/<app>/`. |
+| `raw_dir`, `output_dir` | Relative to the spec file. Default `~/.cache/asc-screenshots/<app>/raw` and `/framed`. Point `output_dir` at the folder `asc-submit` uploads (default `docs/app-store/screenshots`). |
+| `background.gradient` | Backdrop stops, top to bottom. |
+| `targets.<folder>` | `width`, `height`, `device_family` (`iphone`, `ipad`, `mac`), `corner_radius`, `bezel_width`, optional `slides` (ids this target carries). The key is the folder name, so use the names in the app's `asc-submit.json`. |
+| `slides[]` | `id`, `filename`, `title`, `subtitle`, `accent`; `"quality": "map"` adds the blank-map check. |
+
+The raw capture for a slide is `<raw_dir>/<target>/<filename>`. A missing capture, or one that is a flat blank screen, fails the run (`--skip-quality-check` overrides the blank checks).
+
+```sh
+SHARED=~/.cache/asc-screenshots/shared
+git -C "$SHARED" pull -q --ff-only 2>/dev/null ||
+  git clone -q --depth 1 https://github.com/andrew-bierman/.github "$SHARED"
+"$SHARED/scripts/frame_screenshots.sh" path/to/screenshots.json   # frame, then --asc check
+python3 scripts/check_screenshot_quality.py --asc docs/app-store/screenshots
+python3 scripts/frame_asc_screenshots.py --spec path/to/screenshots.json --self-test
+```
+
+`frame_screenshots.sh` finds a Python with Pillow or makes `~/.cache/asc-screenshots/venv`. Capturing stays in each app: drive the simulator with demo data and save PNGs into `raw_dir`.
+
 ## `version.yml`
 
 Bumps the version on merge. Nobody edits a version number: a merge to the default branch works out the next one from its commits and pushes it as an annotated tag `vX.Y.Z`. Nothing is committed to the default branch, and no release is published.
