@@ -78,4 +78,91 @@ Check a config offline, without credentials:
 python3 scripts/asc_submit.py --root ../app --config ../app/.github/asc-submit.json --platforms all --validate
 ```
 
+## `version.yml`
+
+Bumps the version on merge. Nobody edits a version number: a merge to the default branch works out the next one from its commits and pushes it as an annotated tag `vX.Y.Z`. Nothing is committed to the default branch, and no release is published.
+
+On branches every version field reads `0.0.0`. The tag points at a child of the merged commit in which the same fields hold the real number, so a build, an installer or a package made **from the tag** is right. A build that shows `0.0.0` is a development build.
+
+Add `.github/workflows/version.yml`:
+
+```yaml
+name: version
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  version:
+    permissions:
+      contents: write # push the tag
+      actions: write # start the workflows listed under dispatch
+    uses: andrew-bierman/.github/.github/workflows/version.yml@main
+    with:
+      wait_for: ci.yml # optional: must pass on the merged commit before it is tagged
+```
+
+and `.github/version.json`. For an app:
+
+```json
+{
+  "kind": "app",
+  "start": "1.0.4",
+  "files": [
+    { "file": "project.yml", "match": "MARKETING_VERSION: '([^']+)'" },
+    { "file": "app/build.gradle", "match": "versionCode (\\d+)", "as": "android-code" }
+  ],
+  "ships": ["App/**", "Sources/**"],
+  "dispatch": [{ "workflow": "testflight.yml", "paths": ["App/**", "Sources/**"] }]
+}
+```
+
+For a package:
+
+```json
+{
+  "kind": "package",
+  "start": "0.1.0",
+  "files": [
+    { "file": "package.json", "match": "^  \"version\": \"([^\"]+)\"" },
+    { "file": "Cargo.lock", "match": "name = \"my-crate\"\\nversion = \"([^\"]+)\"" }
+  ]
+}
+```
+
+| Key | Meaning |
+| --- | --- |
+| `kind` | `app` or `package`. From 1.0.0 on, a breaking change in a `package` stops the run until a person sets `start`; in an `app` it raises the minor number. |
+| `start` | The lowest next version. While it is above the last tag, the next tag is exactly `start`. **To choose a number yourself, raise it in a pull request.** |
+| `files` | Every place that holds the version, lock files included. `match` is a Python regular expression with one capture group (`^` matches at each line), and every match in the file is replaced. `"as": "android-code"` writes `major*1000000 + minor*1000 + patch`. |
+| `ships` | Optional path globs. A change there raises at least the patch number, whatever the commit says. |
+| `dispatch` | Optional workflows to start on the new tag, each with optional `paths` that must have changed. They need `on: workflow_dispatch`. |
+
+The bump comes from every non-merge commit since the last tag, and the highest wins:
+
+| Bump | Commits |
+| --- | --- |
+| Breaking | `💥`, `type!:`, a `BREAKING CHANGE:` footer. Minor below 1.0.0 and in apps |
+| Minor | `✨`, `feat` |
+| None | `docs`, `test`, `ci`, `style`; `📝 ✅ 🧪 👷 💚 📸 💡 📄 🔖 🙈` alone or with `chore` |
+| Patch | everything else |
+
+Merges that land close together share one run, so one tag can cover several.
+
+- A tag pushed by a workflow does not start `on: push: tags` workflows. List what should run under `dispatch`.
+- `git describe` on the default branch does not see these tags. Use `git tag --sort=-v:refname`.
+- `wait_for` keeps its runner busy. A private repo uses its self-hosted runner (`self-hosted`, `linux`, `x64`), so it needs a second one for the workflow it waits for.
+
+By hand, from any clone with the full history:
+
+```sh
+python3 scripts/version.py --root ../app next            # the next number and why; reads HEAD
+python3 scripts/version.py --root ../app check           # every field reads 0.0.0
+python3 scripts/version.py --root ../app stamp 1.2.3     # write a number into the working tree
+python3 scripts/version.py --root ../app release --push  # what the workflow does after a merge
+```
+
 Run the tests with `python3 -m unittest discover -s scripts`.
