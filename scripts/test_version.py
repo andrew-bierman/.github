@@ -226,6 +226,12 @@ class ReleaseTest(RepoCase):
         self.assertEqual(self.ship("🐛 fix: x")["version"], "1.5.1")
         self.assertEqual(self.ship("✨ feat: x")["version"], "1.6.0")
 
+    def test_a_raised_start_is_tagged_even_from_a_docs_commit(self) -> None:
+        self.release()
+        self.configure(start="1.5.0")
+        self.assertEqual(self.ship("📝 docs: write the 1.5.0 notes")["version"], "1.5.0")
+        self.assertIsNone(self.ship("📝 docs: more")["version"])
+
     def test_a_breaking_change(self) -> None:
         self.release()
         self.assertEqual(self.ship("💥 feat!: below 1.0.0")["version"], "0.2.0")

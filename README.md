@@ -161,7 +161,7 @@ For a package:
 | Key | Meaning |
 | --- | --- |
 | `kind` | `app` or `package`. From 1.0.0 on, a breaking change in a `package` stops the run until a person sets `start`; in an `app` it raises the minor number. |
-| `start` | The lowest next version. While it is above the last tag, the next tag is exactly `start`. **To choose a number yourself, raise it in a pull request.** |
+| `start` | The lowest next version. While it is above the last tag, the next tag is exactly `start`. **To choose a number yourself, raise it in a pull request.** Merging that tags it, whatever the commit says. |
 | `files` | Every place that holds the version, lock files included. `match` is a Python regular expression with one capture group (`^` matches at each line), and every match in the file is replaced. Use `[]` for a tool that reads its version from the tag, such as a Go module: the tag then points at the merged commit itself. `"as": "android-code"` writes `major*1000000 + minor*1000 + patch`. |
 | `ships` | Optional path globs. A change there raises at least the patch number, whatever the commit says. |
 | `dispatch` | Optional workflows to start on the new tag, each with optional `paths` that must have changed. They need `on: workflow_dispatch`. |
