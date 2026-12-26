@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "app": { "name": "Example", "bundle_id": "com.example.app", "scheme": "Example" },
+  "output_dir": "../docs/app-store/screenshots",
+  "background": { "gradient": ["#0B1524", "#0E2A47", "#164E63"] },
+  "targets": {
+    "iphone-6-9": { "label": "iPhone 6.9\" Display", "width": 1320, "height": 2868, "corner_radius": 88, "bezel_width": 16, "device_family": "iphone" },
+    "ipad-13": { "label": "iPad 13\" Display", "width": 2064, "height": 2752, "corner_radius": 64, "bezel_width": 18, "device_family": "ipad" },
+    "macos": { "label": "Mac Desktop", "width": 2880, "height": 1800, "corner_radius": 32, "bezel_width": 12, "device_family": "mac", "slides": ["home"] }
+  },
+  "slides": [
+    { "id": "home", "filename": "01-home.png", "title": "Everything at a glance", "subtitle": "One caption line that explains the screen.", "accent": "#38BDF8" },
+    { "id": "map", "filename": "02-map.png", "title": "A map slide", "subtitle": "Slides with \"quality\": \"map\" must show map tiles.", "accent": "#60A5FA", "quality": "map" }
+  ]
+}
