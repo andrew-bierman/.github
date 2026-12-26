@@ -82,16 +82,18 @@ jobs:
           set -euo pipefail
           sha=$(git -C repo rev-parse HEAD)
           for workflow in $WAIT_FOR; do
-            for ((tries = 0; ; tries++)); do
-              # An API error counts as "not finished"; the job timeout bounds the wait.
-              state=$(gh run list --workflow "$workflow" --commit "$sha" --limit 1 --json status,conclusion \
-                --jq '.[0] | if . == null then "missing" elif .status == "completed" then .conclusion else "running" end') || state=running
+            misses=0
+            while :; do
+              # A pull request can have run on the same commit, against another base: only branch runs count.
+              state=$(gh run list --workflow "$workflow" --commit "$sha" --branch "$DEFAULT_BRANCH" --limit 20 \
+                --json status,conclusion,event --jq 'map(select(.event == "push" or .event == "workflow_dispatch")) | .[0]
+                  | if . == null then "missing" elif .status == "completed" then .conclusion else "running" end') || state=missing
               case "$state" in
                 success) echo "$workflow passed"; break ;;
-                running) ;;
+                running) misses=0 ;;
                 missing)
-                  if ((tries >= 10)); then
-                    echo "::error::$workflow never started on $sha. Run it on $DEFAULT_BRANCH by hand, then rerun this job."
+                  if ((++misses >= 10)); then
+                    echo "::error::No run of $workflow found for $sha. Check the name, or run it on $DEFAULT_BRANCH by hand and rerun this job."
                     exit 1
                   fi ;;
                 *) echo "::error::$workflow ended with '$state' on $sha. Nothing was tagged."; exit 1 ;;

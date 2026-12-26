@@ -152,7 +152,7 @@ The bump comes from every non-merge commit since the last tag, and the highest w
 
 Merges that land close together share one run, so one tag can cover several.
 
-- A tag pushed by a workflow does not start `on: push: tags` workflows. List what should run under `dispatch`.
+- A tag pushed by a workflow does not start `on: push: tags` workflows. List what should run under `dispatch`. If one cannot be started, the run fails and prints the command to start it by hand; rerunning the job also works until the next merge.
 - `git describe` on the default branch does not see these tags. Use `git tag --sort=-v:refname`.
 - `wait_for` keeps its runner busy. A private repo uses its self-hosted runner (`self-hosted`, `linux`, `x64`), so it needs a second one for the workflow it waits for.
 
