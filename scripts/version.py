@@ -3,7 +3,8 @@
 
 The git tag is the version. On branches every declared version field reads 0.0.0; the tag points
 at a child commit, outside the branch, whose fields carry the number. The branch itself is never
-written to. The fields are declared in .github/version.json (see README.md, "version.yml").
+written to. The fields are declared in .github/version.json (see README.md, "version.yml"). With no
+fields, the tag points at the merged commit itself.
 
     version.py check                # every declared field reads 0.0.0
     version.py check 1.2.3          # every declared field reads 1.2.3, for use on a tag
@@ -162,7 +163,9 @@ def _keys(value: Any, where: str, required: set[str], optional: set[str]) -> dic
     return value
 
 
-def _list(value: Any, where: str) -> list[Any]:
+def _list(value: Any, where: str, empty: bool = False) -> list[Any]:
+    if empty and value == []:
+        return []
     if not isinstance(value, list) or not value:
         raise VersionError(f"{CONFIG}: {where} must be a list with at least one entry")
     return value
@@ -217,7 +220,7 @@ def parse_config(text: str) -> Config:
     return Config(
         kind=raw["kind"],
         start=start,
-        fields=tuple(_field(item, f"files[{i}]") for i, item in enumerate(_list(raw["files"], "files"))),
+        fields=tuple(_field(item, f"files[{i}]") for i, item in enumerate(_list(raw["files"], "files", empty=True))),
         ships=_globs(raw["ships"], "ships") if "ships" in raw else (),
         dispatch=tuple(
             _dispatch(item, f"dispatch[{i}]")
@@ -477,7 +480,8 @@ def release(repo: Repo, target: str, push: bool) -> dict[str, Any]:
                 for role in ("AUTHOR", "COMMITTER")
                 for key, value in (("NAME", BOT), ("EMAIL", BOT_EMAIL), ("DATE", now))
             }
-            commit = stamped_commit(repo, target, config, chosen.version, identity)
+            # Without fields there is nothing to stamp, so the merged commit itself is tagged.
+            commit = stamped_commit(repo, target, config, chosen.version, identity) if config.fields else target
             if push and not push_tag(repo, name, commit, f"{BOT} <{BOT_EMAIL}> {now}"):
                 continue
             result.update(version=show(chosen.version), tag=name, commit=commit, created=push)
