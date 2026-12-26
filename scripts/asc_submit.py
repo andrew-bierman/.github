@@ -602,9 +602,9 @@ class ASCClient:
             raise ASCHttpError(err.code, method, url, detail) from err
 
 
-def patch(client: ASCClient, kind: str, item_id: str, **data: Any) -> None:
+def patch(client: ASCClient, kind: str, item_id: str, **data: Any) -> dict[str, Any]:
     """PATCH one resource; pass attributes= and/or relationships=."""
-    client.request("PATCH", f"/{kind}/{item_id}", {"data": {"type": kind, "id": item_id, **data}})
+    return client.request("PATCH", f"/{kind}/{item_id}", {"data": {"type": kind, "id": item_id, **data}})
 
 
 def upload_screenshots(
@@ -1059,6 +1059,31 @@ def attach_build(
     print(f"Attached {platform.label} build {platform.version} ({number}) id={build_id}")
 
 
+PENDING_CANCEL_STATES = {"READY_FOR_REVIEW", "UNRESOLVED_ISSUES", "CANCELING"}
+
+
+def _wait_for_submission_canceled(
+    client: ASCClient,
+    submission_id: str,
+    platform: PlatformConfig,
+    *,
+    timeout: float = 60.0,
+    poll_interval: float = 2.0,
+) -> None:
+    """Poll a reviewSubmission until ASC finishes canceling it and releases its items."""
+    deadline = time.monotonic() + timeout
+    while True:
+        current = client.request("GET", f"/reviewSubmissions/{submission_id}").get("data") or {}
+        state = (current.get("attributes") or {}).get("state")
+        if state not in PENDING_CANCEL_STATES:
+            return
+        if time.monotonic() >= deadline:
+            raise RuntimeError(
+                f"Timed out waiting for {platform.label} reviewSubmission {submission_id} to cancel (state={state})"
+            )
+        time.sleep(poll_interval)
+
+
 def submit_for_review(client: ASCClient, app_id: str, version_id: str, platform: PlatformConfig) -> None:
     """Cancel this platform's unsent or unresolved submissions, then submit the version."""
     existing = client.request(
@@ -1066,15 +1091,20 @@ def submit_for_review(client: ASCClient, app_id: str, version_id: str, platform:
     ).get("data", [])
     for old in existing:
         state = (old.get("attributes") or {}).get("state")
-        if state not in {"READY_FOR_REVIEW", "UNRESOLVED_ISSUES"}:
+        if state not in PENDING_CANCEL_STATES:
             continue
-        try:
-            patch(client, "reviewSubmissions", old["id"], attributes={"canceled": True})
-            print(f"Cleared stale {platform.label} reviewSubmission {old['id']} ({state})")
-        except ASCHttpError as exc:
-            if exc.status not in (409, 422):
-                raise
-            print(f"Could not clear stale {platform.label} reviewSubmission {old['id']}: {exc}")
+        if state != "CANCELING":
+            try:
+                resp = patch(client, "reviewSubmissions", old["id"], attributes={"canceled": True})
+                print(f"Cleared stale {platform.label} reviewSubmission {old['id']} ({state})")
+                state = ((resp.get("data") or {}).get("attributes") or {}).get("state")
+            except ASCHttpError as exc:
+                if exc.status not in (409, 422):
+                    raise
+                print(f"Could not clear stale {platform.label} reviewSubmission {old['id']}: {exc}")
+                continue
+        if state in PENDING_CANCEL_STATES:
+            _wait_for_submission_canceled(client, old["id"], platform)
 
     submission = client.request(
         "POST",
@@ -1087,20 +1117,35 @@ def submit_for_review(client: ASCClient, app_id: str, version_id: str, platform:
             }
         },
     )["data"]
-    client.request(
-        "POST",
-        "/reviewSubmissionItems",
-        {
-            "data": {
-                "type": "reviewSubmissionItems",
-                "relationships": {
-                    "reviewSubmission": {"data": {"type": "reviewSubmissions", "id": submission["id"]}},
-                    "appStoreVersion": {"data": {"type": "appStoreVersions", "id": version_id}},
-                },
-            }
-        },
-    )
-    patch(client, "reviewSubmissions", submission["id"], attributes={"submitted": True})
+    try:
+        for attempt in range(4):
+            try:
+                client.request(
+                    "POST",
+                    "/reviewSubmissionItems",
+                    {
+                        "data": {
+                            "type": "reviewSubmissionItems",
+                            "relationships": {
+                                "reviewSubmission": {"data": {"type": "reviewSubmissions", "id": submission["id"]}},
+                                "appStoreVersion": {"data": {"type": "appStoreVersions", "id": version_id}},
+                            },
+                        }
+                    },
+                )
+                break
+            except ASCHttpError as exc:
+                if exc.status == 409 and "ITEM_PART_OF_ANOTHER_SUBMISSION" in exc.detail and attempt < 3:
+                    time.sleep(2.0 * (attempt + 1))
+                    continue
+                raise
+        patch(client, "reviewSubmissions", submission["id"], attributes={"submitted": True})
+    except Exception:
+        try:
+            patch(client, "reviewSubmissions", submission["id"], attributes={"canceled": True})
+        except ASCHttpError:
+            pass
+        raise
     print(f"Submitted {platform.label} {platform.version} for App Review (submission {submission['id']})")
 
 
