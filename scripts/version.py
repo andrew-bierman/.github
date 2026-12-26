@@ -334,6 +334,8 @@ def plan(repo: Repo, target: str, config: Config) -> Plan:
             level, reason = found, f"{sha} {plain(message.strip().partition(chr(10))[0])}"
     if level == NONE and config.ships and repo.changed(base, target, config.ships):
         level, reason = PATCH, "a file listed under ships changed"
+    if level == NONE and last and config.start > last.version:
+        return Plan(config.start, f"start in {CONFIG} is above {last.name}", base)
     if level == NONE:
         return Plan(None, f"nothing that ships was merged {since}", base)
 
