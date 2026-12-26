@@ -56,7 +56,7 @@ Version = tuple[int, int, int]
 VERSION_RE = re.compile(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)", re.ASCII)
 HEAD_RE = re.compile(r"(?::\w+:|[^\w\s]|\s)*")
 TYPE_RE = re.compile(r"([A-Za-z]+)(?:\([^)]*\))?(!)?:")
-BREAKING_FOOTER_RE = re.compile(r"^BREAKING[ -]CHANGE: ", re.MULTILINE)
+BREAKING_FOOTER_RE = re.compile(r"^BREAKING[ -]CHANGE:(?=\s|\Z)", re.MULTILINE)
 
 
 class VersionError(Exception):
@@ -447,7 +447,9 @@ def release(repo: Repo, target: str, push: bool) -> dict[str, Any]:
     config = parse_config(repo.read(target, CONFIG)[1].decode())
     for _ in range(PUSH_ATTEMPTS):
         if push:
-            repo.git("fetch", "--quiet", "--tags", "origin", f"+refs/heads/{repo.branch}:refs/remotes/origin/{repo.branch}")
+            # Forced, so a moved tag such as v1 cannot stop the fetch: the remote's tags are the ones that count.
+            branch = f"+refs/heads/{repo.branch}:refs/remotes/origin/{repo.branch}"
+            repo.git("fetch", "--quiet", "--no-tags", "origin", branch, "+refs/tags/v*:refs/tags/v*")
             if not repo.is_ancestor(target, f"refs/remotes/origin/{repo.branch}"):
                 raise VersionError(f"{target[:9]} is not on origin/{repo.branch}; only merged commits are released")
         chosen = plan(repo, target, config)

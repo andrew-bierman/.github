@@ -109,6 +109,7 @@ class CommitLevelTest(unittest.TestCase):
             BREAKING: [
                 "💥 drop v1", ":boom: drop v1", "feat!: drop v1", "fix(api)!: drop v1", "✨ feat(api)!: drop v1",
                 "♻️ refactor: move\n\nBREAKING CHANGE: moved", "docs: x\n\nBREAKING-CHANGE: moved",
+                "feat: x\n\nBREAKING CHANGE:\n- removed foo",
             ],
             MINOR: ["✨ add", ":sparkles: add", "feat: add", "feat(ui): add", "✨ feat: add", "📝 feat: add", "✨feat: add"],
             NONE: [
@@ -276,6 +277,18 @@ class TagTest(RepoCase):
         git(self.repo, "tag", "-a", "v7.0.0", "-m", "v7.0.0")
         git(self.repo, "checkout", "--quiet", "main")
         self.assertEqual(self.ship("🐛 fix: y")["version"], "1.0.2")
+
+    def test_a_moved_major_tag_does_not_stop_the_release(self) -> None:
+        git(self.repo, "tag", "v1")
+        git(self.repo, "push", "--quiet", "origin", "v1")
+        other = self.clone("other")
+        self.commit("🐛 fix: x")
+        self.push()
+        git(self.repo, "tag", "--force", "v1")
+        git(self.repo, "push", "--quiet", "--force", "origin", "v1")
+        git(other, "reset", "--quiet", "--hard", "HEAD")
+        self.assertIn("v0.1.0", self.release()["tag"])
+        self.assertIn("covered by v0.1.0", self.release(other)["reason"])
 
     def test_a_number_taken_elsewhere_is_reported(self) -> None:
         self.release()
