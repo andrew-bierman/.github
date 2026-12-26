@@ -123,12 +123,17 @@ jobs:
           DISPATCH: ${{ steps.release.outputs.dispatch }}
         run: |
           set -euo pipefail
+          failed=0
           for workflow in $DISPATCH; do
-            runs=$(gh run list --workflow "$workflow" --branch "$TAG" --limit 1 --json databaseId --jq length)
-            if [ "$runs" != 0 ]; then
+            runs=$(gh run list --workflow "$workflow" --branch "$TAG" --limit 1 --json databaseId --jq length) || runs=unknown
+            if [ "$runs" = 0 ] && gh workflow run "$workflow" --ref "$TAG"; then
+              echo "::notice::Started $workflow on $TAG"
+            elif [[ "$runs" =~ ^[1-9] ]]; then
               echo "::notice::$workflow has already run for $TAG. Rerun that run if it failed."
-              continue
+            else
+              # A later merge moves on to the next tag, so nothing else will start this one.
+              echo "::error::Could not start $workflow on $TAG. Start it by hand: gh workflow run $workflow --ref $TAG"
+              failed=1
             fi
-            gh workflow run "$workflow" --ref "$TAG"
-            echo "::notice::Started $workflow on $TAG"
           done
+          exit "$failed"
