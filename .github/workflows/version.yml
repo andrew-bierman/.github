@@ -39,7 +39,7 @@ jobs:
     name: Tag the next version
     if: github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch
     runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted","linux","x64"]') || 'ubuntu-latest' }}
-    timeout-minutes: 60
+    timeout-minutes: 180 # hosted macOS runs in wait_for can queue for more than an hour
     # One run works and the newest one waits. It covers every merge in between.
     concurrency:
       group: version-${{ github.ref }}
