@@ -327,6 +327,29 @@ class ConfigTest(TempDirTest):
         self.assertIn("com.example.app 1.0.0", out.getvalue())
         self.assertIn("age_rating", out.getvalue())
 
+    def test_the_placeholder_version_is_refused_before_anything_is_written(self) -> None:
+        self.write("package.json", '{"version": "0.0.0"}')
+        self.load(BASE)
+        base = ["--config", str(self.root / "config.json"), "--root", str(self.root)]
+        credentials = {"APP_STORE_CONNECT_API_KEY_ID": "k", "APP_STORE_CONNECT_ISSUER_ID": "i", "ASC_KEY_PATH": os.devnull}
+        for flags, code, runs in (
+            ([], 2, 0),
+            (["--submit"], 2, 0),
+            (["--status-only"], 0, 1),
+            (["--validate"], 0, 0),
+            (["--version", "1.2.3"], 0, 1),
+        ):
+            with (
+                self.subTest(flags),
+                mock.patch.dict(os.environ, credentials),
+                mock.patch.object(asc_submit, "run", return_value=0) as run,
+                contextlib.redirect_stdout(io.StringIO()),
+                contextlib.redirect_stderr(io.StringIO()) as err,
+            ):
+                self.assertEqual(asc_submit.main([*base, *flags]), code)
+                self.assertEqual(run.call_count, runs)
+                self.assertEqual("on a version tag" in err.getvalue(), code == 2)
+
     def test_config_error_exit_code(self) -> None:
         with contextlib.redirect_stderr(io.StringIO()) as err:
             code = asc_submit.main(["--config", str(self.root / "missing.json"), "--validate"])

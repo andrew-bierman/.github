@@ -1267,6 +1267,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.validate:
         print_config(config, platforms)
         return 0
+    if not args.status_only and any(not any(_numeric_parts(p.version)) for p in platforms):
+        # Repos that use version.yml keep 0.0.0 on their branches; only a tag holds the real number.
+        print("Config error: the version is 0.0.0, so this is not a released tree. Run this on a version tag.", file=sys.stderr)
+        return 2
 
     client = ASCClient(
         os.environ["APP_STORE_CONNECT_API_KEY_ID"],

@@ -58,7 +58,7 @@ The app's config is JSON. **Anything it leaves out is never written**, so App St
 
 | Key | Meaning |
 | --- | --- |
-| `bundle_id`, `version` | Required, here or per platform. `version` is a path (`package.json`, `*.plist`, `project.yml`, `*.pbxproj`, `*.xcconfig`) or `{"file", "pattern"}` with a one-group regex. A `VALID` build of that version must exist. |
+| `bundle_id`, `version` | Required, here or per platform. `version` is a path (`package.json`, `*.plist`, `project.yml`, `*.pbxproj`, `*.xcconfig`) or `{"file", "pattern"}` with a one-group regex. A `VALID` build of that version must exist. `0.0.0` is refused unless `status_only` is set: with [`version.yml`](#versionyml), start the submit on a tag (`gh workflow run asc-submit.yml --ref vX.Y.Z`). |
 | `platforms` | `ios`, `macos`, `tvos`; default `ios` only. Each may set `bundle_id`, `version`, `metadata` and `screenshots` (folder to display type). |
 | `screenshots_dir` | Default `docs/app-store/screenshots`. Without a `screenshots` map, the folders `iphone-6-9`, `ipad-13`, `macos` and `tvos` are used if present. |
 | `metadata` | `subtitle`, `privacy_url` (both app-level), `promotional_text`, `keywords`, `description`, `marketing_url`, `support_url`, `whats_new`, `copyright`, `review_notes`. |
