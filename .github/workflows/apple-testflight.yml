@@ -132,6 +132,7 @@ jobs:
             -scheme "${{ inputs.scheme }}" \
             -configuration "${{ inputs.configuration }}" \
             -destination "$DEST" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -archivePath "$RUNNER_TEMP/build/App.xcarchive" \
             DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
             "${SIGN_ARGS[@]}"
