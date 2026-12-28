@@ -1094,6 +1094,7 @@ def submit_for_review(client: ASCClient, app_id: str, version_id: str, platform:
     existing = client.request(
         "GET", f"/apps/{app_id}/reviewSubmissions?filter[platform]={platform.asc_platform}"
     ).get("data", [])
+    reusable: dict[str, Any] | None = None
     for old in existing:
         state = (old.get("attributes") or {}).get("state")
         if state not in PENDING_CANCEL_STATES:
@@ -1107,21 +1108,27 @@ def submit_for_review(client: ASCClient, app_id: str, version_id: str, platform:
                 if exc.status not in (409, 422):
                     raise
                 print(f"Could not clear stale {platform.label} reviewSubmission {old['id']}: {exc}")
+                if state == "READY_FOR_REVIEW" and reusable is None:
+                    reusable = old
                 continue
         if state in PENDING_CANCEL_STATES:
             _wait_for_submission_canceled(client, old["id"], platform)
 
-    submission = client.request(
-        "POST",
-        "/reviewSubmissions",
-        {
-            "data": {
-                "type": "reviewSubmissions",
-                "attributes": {"platform": platform.asc_platform},
-                "relationships": {"app": {"data": {"type": "apps", "id": app_id}}},
-            }
-        },
-    )["data"]
+    if reusable is not None:
+        print(f"Reusing existing {platform.label} READY_FOR_REVIEW submission {reusable['id']}")
+        submission = reusable
+    else:
+        submission = client.request(
+            "POST",
+            "/reviewSubmissions",
+            {
+                "data": {
+                    "type": "reviewSubmissions",
+                    "attributes": {"platform": platform.asc_platform},
+                    "relationships": {"app": {"data": {"type": "apps", "id": app_id}}},
+                }
+            },
+        )["data"]
     try:
         for attempt in range(4):
             try:
