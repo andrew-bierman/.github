@@ -43,6 +43,7 @@ PLATFORMS: dict[str, tuple[str, str, dict[str, str]]] = {
 METADATA_LIMITS: dict[str, int | None] = {
     "subtitle": 30,
     "privacy_url": None,
+    "privacy_policy_text": None,
     "promotional_text": 170,
     "keywords": 100,
     "description": 4000,
@@ -52,7 +53,7 @@ METADATA_LIMITS: dict[str, int | None] = {
     "copyright": None,
     "review_notes": 4000,
 }
-APP_LEVEL_METADATA = {"subtitle", "privacy_url"}
+APP_LEVEL_METADATA = {"subtitle", "privacy_url", "privacy_policy_text"}
 VERSION_LOCALIZATION_ATTRIBUTES = {
     "description": "description",
     "keywords": "keywords",
@@ -987,7 +988,11 @@ def update_app_info(client: ASCClient, app_id: str, config: Config) -> None:
     """Update category, subtitle, privacy URL and age rating on the editable appInfo."""
     localized = {
         attribute: config.metadata[key]
-        for key, attribute in (("subtitle", "subtitle"), ("privacy_url", "privacyPolicyUrl"))
+        for key, attribute in (
+            ("subtitle", "subtitle"),
+            ("privacy_url", "privacyPolicyUrl"),
+            ("privacy_policy_text", "privacyPolicyText"),
+        )
         if key in config.metadata
     }
     categories = {
