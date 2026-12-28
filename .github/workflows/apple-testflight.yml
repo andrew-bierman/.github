@@ -45,7 +45,12 @@ on:
         type: string
         default: ""
       xcode_version:
-        description: "Optional Xcode version for maxim-lobanov/setup-xcode"
+        description: "Optional Xcode version: unset picks highest numeric /Applications/Xcode*.app, 'latest-27' picks highest Xcode 27.x, or pass an exact version for maxim-lobanov/setup-xcode"
+        required: false
+        type: string
+        default: ""
+      min_ios_sdk:
+        description: "Optional minimum iOS SDK version floor (e.g. '27.2' or '27.3'), enforced via numeric comparison against xcrun --sdk iphoneos --show-sdk-version"
         required: false
         type: string
         default: ""
@@ -72,11 +77,113 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Select Xcode
-        if: inputs.xcode_version != ''
+      - name: Select Xcode (exact version)
+        if: inputs.xcode_version != '' && inputs.xcode_version != 'latest-27'
         uses: maxim-lobanov/setup-xcode@v1
         with:
           xcode-version: ${{ inputs.xcode_version }}
+
+      - name: Select Xcode (numeric selector)
+        if: inputs.xcode_version == '' || inputs.xcode_version == 'latest-27'
+        shell: bash
+        env:
+          XCODE_VERSION_INPUT: ${{ inputs.xcode_version }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import glob, os, plistlib, re, sys
+
+          requested = os.environ.get("XCODE_VERSION_INPUT", "").strip()
+          search_root = os.environ.get("XCODE_SEARCH_ROOT", "/Applications")
+          github_env = os.environ.get("GITHUB_ENV", "")
+
+          def parse_ver(raw: str):
+              m = re.match(r"^\s*(\d+)(?:\.(\d+))?(?:\.(\d+))?", str(raw))
+              if not m:
+                  return None
+              return (int(m.group(1)), int(m.group(2) or 0), int(m.group(3) or 0))
+
+          by_real = {}
+          for app in sorted(glob.glob(os.path.join(search_root, "Xcode*.app"))):
+              dev_dir = os.path.join(app, "Contents", "Developer")
+              plist_path = os.path.join(app, "Contents", "Info.plist")
+              if not (os.path.isdir(dev_dir) and os.path.isfile(plist_path)):
+                  continue
+              try:
+                  with open(plist_path, "rb") as fh:
+                      info = plistlib.load(fh)
+              except Exception:
+                  continue
+              raw_ver = str(info.get("CFBundleShortVersionString", "")).strip()
+              ver = parse_ver(raw_ver)
+              if ver is None:
+                  continue
+              name = os.path.basename(app)
+              is_beta = ("beta" in name.lower()) or ("beta" in raw_ver.lower())
+              real = os.path.realpath(app)
+              cand = (ver, 0 if is_beta else 1, 1 if name == "Xcode.app" else 0, app, raw_ver)
+              if real not in by_real or cand > by_real[real]:
+                  by_real[real] = cand
+
+          candidates = list(by_real.values())
+          if requested == "latest-27":
+              candidates = [c for c in candidates if c[0][0] == 27]
+              if not candidates:
+                  found = ", ".join(f"{os.path.basename(c[3])} ({c[4]})" for c in by_real.values()) or "none"
+                  print(f"::error::No Xcode 27.x installation found under {search_root} (found: {found})", file=sys.stderr)
+                  sys.exit(1)
+
+          if not candidates:
+              print(f"No Xcode*.app bundles found under {search_root}; keeping runner default DEVELOPER_DIR")
+              sys.exit(0)
+
+          candidates.sort()
+          best = candidates[-1]
+          selected_dev_dir = os.path.join(best[3], "Contents", "Developer")
+          print(f"Selected Xcode {best[4]} at {best[3]} (DEVELOPER_DIR={selected_dev_dir})")
+          if github_env:
+              with open(github_env, "a", encoding="utf-8") as fh:
+                  fh.write(f"DEVELOPER_DIR={selected_dev_dir}\n")
+          PY
+
+      - name: Enforce minimum iOS SDK
+        if: inputs.min_ios_sdk != ''
+        shell: bash
+        env:
+          MIN_IOS_SDK: ${{ inputs.min_ios_sdk }}
+        run: |
+          set -euo pipefail
+          ACTUAL_IOS_SDK="$(xcrun --sdk iphoneos --show-sdk-version)"
+          ACTUAL_IOS_SDK="$ACTUAL_IOS_SDK" python3 - <<'PY'
+          import os, re, sys
+
+          def parse_ver(raw: str):
+              m = re.match(r"^\s*(\d+)(?:\.(\d+))?(?:\.(\d+))?\s*$", str(raw))
+              if not m:
+                  return None
+              return (int(m.group(1)), int(m.group(2) or 0), int(m.group(3) or 0))
+
+          required_raw = os.environ["MIN_IOS_SDK"].strip()
+          actual_raw = os.environ["ACTUAL_IOS_SDK"].strip()
+          required = parse_ver(required_raw)
+          actual = parse_ver(actual_raw)
+
+          if required is None:
+              print(f"::error::Invalid min_ios_sdk value: {required_raw!r}", file=sys.stderr)
+              sys.exit(1)
+          if actual is None:
+              print(f"::error::Could not parse active iphoneos SDK version: {actual_raw!r}", file=sys.stderr)
+              sys.exit(1)
+
+          dev_dir = os.environ.get("DEVELOPER_DIR", "<default>")
+          if actual < required:
+              print(
+                  f"::error::Active iphoneos SDK {actual_raw} (DEVELOPER_DIR={dev_dir}) is below required min_ios_sdk {required_raw}",
+                  file=sys.stderr,
+              )
+              sys.exit(1)
+          print(f"Verified iphoneos SDK {actual_raw} >= min_ios_sdk {required_raw} (DEVELOPER_DIR={dev_dir})")
+          PY
 
       - name: Run pre-archive command
         if: inputs.pre_archive_cmd != ''

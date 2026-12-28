@@ -16,6 +16,8 @@ jobs:
       scheme: MyApp
       export_options_plist: App/ExportOptions-AppStore.plist
       team_id: YOUR_TEAM_ID
+      xcode_version: latest-27 # optional: unset (highest numeric Xcode*.app), 'latest-27', or exact version
+      min_ios_sdk: "27.2" # optional: fail fast if active iphoneos SDK is below this version
     secrets: inherit
 ```
 
