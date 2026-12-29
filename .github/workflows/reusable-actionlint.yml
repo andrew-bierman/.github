@@ -1,0 +1,159 @@
+name: Reusable Actionlint
+
+# Lint GitHub Actions workflow files with rhysd/actionlint using SHA-256 verified release binaries.
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: "actionlint release version without leading 'v'"
+        required: false
+        type: string
+        default: "1.7.12"
+      working-directory:
+        description: "Working directory containing .github/workflows"
+        required: false
+        type: string
+        default: "."
+      config-file:
+        description: "Optional path to an actionlint config file (default: auto-detected .github/actionlint.yaml)"
+        required: false
+        type: string
+        default: ""
+      ignore:
+        description: "Optional newline-separated regular expressions passed to actionlint -ignore"
+        required: false
+        type: string
+        default: ""
+      shellcheck:
+        description: "Enable ShellCheck integration inside actionlint when shellcheck is installed"
+        required: false
+        type: boolean
+        default: true
+      pyflakes:
+        description: "Enable pyflakes integration inside actionlint when pyflakes is installed"
+        required: false
+        type: boolean
+        default: false
+      runner:
+        description: "GitHub Actions runner label"
+        required: false
+        type: string
+        default: "ubuntu-latest"
+      timeout-minutes:
+        description: "Maximum job runtime in minutes"
+        required: false
+        type: number
+        default: 10
+
+permissions:
+  contents: read
+
+jobs:
+  actionlint:
+    name: actionlint (${{ inputs.version }})
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install actionlint
+        shell: bash
+        env:
+          ACTIONLINT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$ACTIONLINT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Invalid actionlint version '$ACTIONLINT_VERSION' (expected X.Y.Z)."
+            exit 1
+          fi
+
+          if command -v actionlint >/dev/null 2>&1; then
+            installed="$(actionlint -version | sed -n '1p' || true)"
+            if [[ "$installed" == "$ACTIONLINT_VERSION" ]]; then
+              echo "Using pre-installed actionlint $installed"
+              exit 0
+            fi
+          fi
+
+          case "$(uname -s)" in
+            Linux) os="linux" ;;
+            Darwin) os="darwin" ;;
+            *)
+              echo "::error::Unsupported OS for reusable-actionlint: $(uname -s)"
+              exit 1
+              ;;
+          esac
+
+          case "$(uname -m)" in
+            x86_64|amd64) arch="amd64" ;;
+            arm64|aarch64) arch="arm64" ;;
+            *)
+              echo "::error::Unsupported architecture for reusable-actionlint: $(uname -m)"
+              exit 1
+              ;;
+          esac
+
+          archive="actionlint_${ACTIONLINT_VERSION}_${os}_${arch}.tar.gz"
+          checksums="actionlint_${ACTIONLINT_VERSION}_checksums.txt"
+          base_url="https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}"
+          install_dir="$RUNNER_TEMP/actionlint-${ACTIONLINT_VERSION}"
+          mkdir -p "$install_dir/bin"
+
+          curl -fsSL --retry 3 --retry-delay 2 -o "$install_dir/$archive" "$base_url/$archive"
+          curl -fsSL --retry 3 --retry-delay 2 -o "$install_dir/$checksums" "$base_url/$checksums"
+
+          expected_hash="$(awk -v file="$archive" '$2 == file { print $1 }' "$install_dir/$checksums")"
+          if [[ -z "$expected_hash" ]]; then
+            echo "::error::No SHA-256 entry found for '$archive' in '$checksums'."
+            exit 1
+          fi
+
+          if command -v sha256sum >/dev/null 2>&1; then
+            actual_hash="$(sha256sum "$install_dir/$archive" | awk '{ print $1 }')"
+          elif command -v shasum >/dev/null 2>&1; then
+            actual_hash="$(shasum -a 256 "$install_dir/$archive" | awk '{ print $1 }')"
+          else
+            echo "::error::Neither sha256sum nor shasum is available to verify actionlint."
+            exit 1
+          fi
+
+          if [[ "$actual_hash" != "$expected_hash" ]]; then
+            echo "::error::SHA-256 mismatch for $archive (expected $expected_hash, got $actual_hash)."
+            exit 1
+          fi
+
+          tar -xzf "$install_dir/$archive" -C "$install_dir/bin" actionlint
+          chmod +x "$install_dir/bin/actionlint"
+          echo "$install_dir/bin" >> "$GITHUB_PATH"
+
+      - name: Run actionlint
+        shell: bash
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          CONFIG_FILE: ${{ inputs.config-file }}
+          IGNORE_PATTERNS: ${{ inputs.ignore }}
+          ENABLE_SHELLCHECK: ${{ inputs.shellcheck }}
+          ENABLE_PYFLAKES: ${{ inputs.pyflakes }}
+        run: |
+          set -euo pipefail
+          args=(-color)
+          if [[ -n "$CONFIG_FILE" ]]; then
+            args+=(-config-file "$CONFIG_FILE")
+          fi
+          if [[ "$ENABLE_SHELLCHECK" != "true" ]]; then
+            args+=(-shellcheck=)
+          fi
+          if [[ "$ENABLE_PYFLAKES" != "true" ]]; then
+            args+=(-pyflakes=)
+          fi
+          if [[ -n "$IGNORE_PATTERNS" ]]; then
+            while IFS= read -r pattern; do
+              [[ -z "$pattern" ]] && continue
+              args+=(-ignore "$pattern")
+            done <<< "$IGNORE_PATTERNS"
+          fi
+          actionlint -version
+          actionlint "${args[@]}"

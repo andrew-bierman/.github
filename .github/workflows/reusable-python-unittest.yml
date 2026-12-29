@@ -1,0 +1,123 @@
+name: Reusable Python Unittest
+
+# Run Python's stdlib unittest discovery with typed inputs and least-privilege permissions.
+# See README.md for caller examples.
+on:
+  workflow_call:
+    inputs:
+      python-version:
+        description: "Python version to install via actions/setup-python"
+        required: false
+        type: string
+        default: "3.13"
+      working-directory:
+        description: "Directory relative to repository root where unittest runs"
+        required: false
+        type: string
+        default: "."
+      test-dir:
+        description: "Start directory passed to unittest discover -s (relative to working-directory)"
+        required: false
+        type: string
+        default: "tests"
+      pattern:
+        description: "Filename glob pattern passed to unittest discover -p"
+        required: false
+        type: string
+        default: "test*.py"
+      top-level-dir:
+        description: "Optional top-level project directory passed to unittest discover -t"
+        required: false
+        type: string
+        default: ""
+      requirements-file:
+        description: "Optional pip requirements file to install inside a temporary venv (relative to working-directory)"
+        required: false
+        type: string
+        default: ""
+      extra-packages:
+        description: "Optional space-separated pip package specs to install inside a temporary venv"
+        required: false
+        type: string
+        default: ""
+      verbose:
+        description: "Pass -v to python3 -m unittest discover"
+        required: false
+        type: boolean
+        default: true
+      runner:
+        description: "GitHub Actions runner label"
+        required: false
+        type: string
+        default: "ubuntu-latest"
+      timeout-minutes:
+        description: "Maximum job runtime in minutes"
+        required: false
+        type: number
+        default: 15
+
+permissions:
+  contents: read
+
+jobs:
+  unittest:
+    name: Python unittest (${{ inputs.python-version }})
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ inputs.python-version }}
+
+      - name: Install optional Python dependencies
+        if: inputs.requirements-file != '' || inputs.extra-packages != ''
+        shell: bash
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          REQUIREMENTS_FILE: ${{ inputs.requirements-file }}
+          EXTRA_PACKAGES: ${{ inputs.extra-packages }}
+        run: |
+          set -euo pipefail
+          venv_dir="$RUNNER_TEMP/reusable-unittest-venv"
+          python3 -m venv "$venv_dir"
+          if [[ -n "$REQUIREMENTS_FILE" ]]; then
+            if [[ ! -f "$REQUIREMENTS_FILE" ]]; then
+              echo "::error::Requirements file '$REQUIREMENTS_FILE' not found in '$(pwd)'."
+              exit 1
+            fi
+            "$venv_dir/bin/pip" install --quiet -r "$REQUIREMENTS_FILE"
+          fi
+          if [[ -n "$EXTRA_PACKAGES" ]]; then
+            read -r -a packages <<< "$EXTRA_PACKAGES"
+            "$venv_dir/bin/pip" install --quiet "${packages[@]}"
+          fi
+          echo "$venv_dir/bin" >> "$GITHUB_PATH"
+
+      - name: Run unittest discovery
+        shell: bash
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          TEST_DIR: ${{ inputs.test-dir }}
+          TEST_PATTERN: ${{ inputs.pattern }}
+          TOP_LEVEL_DIR: ${{ inputs.top-level-dir }}
+          VERBOSE: ${{ inputs.verbose }}
+        run: |
+          set -euo pipefail
+          if [[ ! -d "$TEST_DIR" ]]; then
+            echo "::error::Test directory '$TEST_DIR' does not exist in '$(pwd)'."
+            exit 1
+          fi
+          args=(-m unittest discover -s "$TEST_DIR" -p "$TEST_PATTERN")
+          if [[ -n "$TOP_LEVEL_DIR" ]]; then
+            args+=(-t "$TOP_LEVEL_DIR")
+          fi
+          if [[ "$VERBOSE" == "true" ]]; then
+            args+=(-v)
+          fi
+          python3 "${args[@]}"

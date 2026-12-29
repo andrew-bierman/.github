@@ -1,0 +1,200 @@
+name: Reusable ShellCheck
+
+# Lint shell scripts with ShellCheck using typed inputs and least-privilege permissions.
+# Discovers *.sh/*.bash/*.ksh/*.dash files and extensionless scripts with a POSIX/bash/dash/ksh/ash shebang.
+on:
+  workflow_call:
+    inputs:
+      paths:
+        description: "Space-separated file or directory paths to scan for shell scripts"
+        required: false
+        type: string
+        default: "."
+      severity:
+        description: "Minimum severity to report: error, warning, info, or style"
+        required: false
+        type: string
+        default: "warning"
+      exclude:
+        description: "Optional comma-separated ShellCheck codes to exclude (e.g. 'SC1091,SC2034')"
+        required: false
+        type: string
+        default: ""
+      shell:
+        description: "Optional shell dialect override (sh, bash, dash, or ksh)"
+        required: false
+        type: string
+        default: ""
+      format:
+        description: "ShellCheck output format (gcc, tty, checkstyle, diff, json1, quiet)"
+        required: false
+        type: string
+        default: "gcc"
+      external-sources:
+        description: "Pass -x (--external-sources) so ShellCheck follows sourced files"
+        required: false
+        type: boolean
+        default: true
+      ignore-paths:
+        description: "Space-separated directory names to skip during recursive discovery"
+        required: false
+        type: string
+        default: ".git node_modules .venv venv dist build"
+      fail-on-empty:
+        description: "Fail the job when no shell scripts are found under paths"
+        required: false
+        type: boolean
+        default: false
+      runner:
+        description: "GitHub Actions runner label"
+        required: false
+        type: string
+        default: "ubuntu-latest"
+      timeout-minutes:
+        description: "Maximum job runtime in minutes"
+        required: false
+        type: number
+        default: 10
+
+permissions:
+  contents: read
+
+jobs:
+  shellcheck:
+    name: ShellCheck (${{ inputs.severity }})
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run ShellCheck
+        shell: bash
+        env:
+          SCAN_PATHS: ${{ inputs.paths }}
+          SEVERITY: ${{ inputs.severity }}
+          EXCLUDE: ${{ inputs.exclude }}
+          SHELL_DIALECT: ${{ inputs.shell }}
+          FORMAT: ${{ inputs.format }}
+          EXTERNAL_SOURCES: ${{ inputs.external-sources }}
+          IGNORE_PATHS: ${{ inputs.ignore-paths }}
+          FAIL_ON_EMPTY: ${{ inputs.fail-on-empty }}
+        run: |
+          set -euo pipefail
+
+          if ! command -v shellcheck >/dev/null 2>&1; then
+            echo "::error::shellcheck is not installed on this runner."
+            exit 1
+          fi
+
+          case "$SEVERITY" in
+            error|warning|info|style) ;;
+            *)
+              echo "::error::Invalid severity '$SEVERITY' (expected error, warning, info, or style)."
+              exit 1
+              ;;
+          esac
+
+          case "$FORMAT" in
+            gcc|tty|checkstyle|diff|json|json1|quiet) ;;
+            *)
+              echo "::error::Invalid format '$FORMAT'."
+              exit 1
+              ;;
+          esac
+
+          if [[ -n "$SHELL_DIALECT" ]]; then
+            case "$SHELL_DIALECT" in
+              sh|bash|dash|ksh) ;;
+              *)
+                echo "::error::Invalid shell dialect '$SHELL_DIALECT' (expected sh, bash, dash, or ksh)."
+                exit 1
+                ;;
+            esac
+          fi
+
+          is_shell_script() {
+            local file="$1"
+            case "$file" in
+              *.sh|*.bash|*.ksh|*.dash) return 0 ;;
+            esac
+            local first_line=""
+            first_line="$(dd if="$file" bs=256 count=1 2>/dev/null | tr '\0' '\n' | sed -n '1p' || true)"
+            [[ "$first_line" =~ ^#![[:space:]]*(/usr/bin/env[[:space:]]+(-S[[:space:]]+)?|/([^[:space:]]*/)*)(ba|da|k|a)?sh([[:space:]]|$) ]]
+          }
+
+          read -r -a targets <<< "$SCAN_PATHS"
+          read -r -a ignore_dirs <<< "$IGNORE_PATHS"
+
+          prune_expr=()
+          for dir in "${ignore_dirs[@]}"; do
+            [[ -z "$dir" ]] && continue
+            if (( ${#prune_expr[@]} > 0 )); then
+              prune_expr+=(-o)
+            fi
+            prune_expr+=(-name "$dir")
+          done
+
+          files=()
+          for target in "${targets[@]}"; do
+            [[ -z "$target" ]] && continue
+            if [[ -f "$target" ]]; then
+              files+=("$target")
+            elif [[ -d "$target" ]]; then
+              find_args=("$target")
+              if (( ${#prune_expr[@]} > 0 )); then
+                find_args+=("(" -type d "(" "${prune_expr[@]}" ")" -prune ")" -o)
+              fi
+              find_args+=(-type f -print0)
+              while IFS= read -r -d '' candidate; do
+                if is_shell_script "$candidate"; then
+                  files+=("$candidate")
+                fi
+              done < <(find "${find_args[@]}")
+            else
+              echo "::error::Configured path '$target' does not exist."
+              exit 1
+            fi
+          done
+
+          if (( ${#files[@]} == 0 )); then
+            if [[ "$FAIL_ON_EMPTY" == "true" ]]; then
+              echo "::error::No shell scripts found under: $SCAN_PATHS"
+              exit 1
+            fi
+            echo "No shell scripts found under: $SCAN_PATHS"
+            exit 0
+          fi
+
+          # Deduplicate discovered paths portably (works on both GNU/Linux and macOS runners).
+          unique_files=()
+          for file in "${files[@]}"; do
+            seen=false
+            for existing in "${unique_files[@]}"; do
+              if [[ "$existing" == "$file" ]]; then
+                seen=true
+                break
+              fi
+            done
+            if [[ "$seen" == "false" ]]; then
+              unique_files+=("$file")
+            fi
+          done
+
+          sc_args=(--severity="$SEVERITY" --format="$FORMAT")
+          if [[ "$EXTERNAL_SOURCES" == "true" ]]; then
+            sc_args+=(-x)
+          fi
+          if [[ -n "$EXCLUDE" ]]; then
+            sc_args+=(-e "$EXCLUDE")
+          fi
+          if [[ -n "$SHELL_DIALECT" ]]; then
+            sc_args+=(-s "$SHELL_DIALECT")
+          fi
+
+          shellcheck --version
+          echo "Checking ${#unique_files[@]} shell script(s):"
+          printf '  %s\n' "${unique_files[@]}"
+          shellcheck "${sc_args[@]}" "${unique_files[@]}"
