@@ -54,6 +54,21 @@ on:
         required: false
         type: string
         default: ""
+      bundle_id:
+        description: "Optional App Store Connect bundle ID for upload cooldown/already-uploaded guards (auto-detected from archive Info.plist when unset)"
+        required: false
+        type: string
+        default: ""
+      cooldown_minutes:
+        description: "Minimum minutes between TestFlight uploads per app+platform (0 disables; bypassed by force_upload)"
+        required: false
+        type: number
+        default: 60
+      force_upload:
+        description: "Bypass upload cooldown and already-uploaded guards"
+        required: false
+        type: boolean
+        default: false
     secrets:
       APP_STORE_CONNECT_API_KEY_ID:
         required: true
@@ -66,6 +81,9 @@ jobs:
   testflight:
     name: Archive & Upload (${{ inputs.platform }} / ${{ inputs.scheme }})
     runs-on: ${{ inputs.runner }}
+    concurrency:
+      group: apple-testflight-${{ github.repository }}-${{ inputs.platform }}-${{ github.ref }}
+      cancel-in-progress: false
     env:
       APPLE_TEAM_ID: ${{ inputs.team_id }}
       ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
@@ -244,7 +262,57 @@ jobs:
             DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
             "${SIGN_ARGS[@]}"
 
+      - name: Checkout shared upload guard
+        uses: actions/checkout@v4
+        with:
+          repository: andrew-bierman/.github
+          ref: main
+          path: _asc_shared
+          sparse-checkout: scripts/apple_upload_guard.py
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: false
+
+      - name: Check ASC upload cooldown & already-uploaded guard
+        id: upload_guard
+        shell: bash
+        env:
+          BUNDLE_ID_INPUT: ${{ inputs.bundle_id }}
+          COOLDOWN_MINUTES: ${{ inputs.cooldown_minutes }}
+          FORCE_UPLOAD: ${{ inputs.force_upload }}
+          TARGET_PLATFORM: ${{ inputs.platform }}
+        run: |
+          set -euo pipefail
+          INFO_PLIST="$(find "$RUNNER_TEMP/build/App.xcarchive/Products" -maxdepth 4 -name 'Info.plist' | head -n 1 || true)"
+          BUNDLE_ID="$BUNDLE_ID_INPUT"
+          APP_VER=""
+          BUILD_NUM=""
+          if [[ -n "$INFO_PLIST" && -f "$INFO_PLIST" ]]; then
+            if [[ -z "$BUNDLE_ID" ]]; then
+              BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$INFO_PLIST" 2>/dev/null || true)"
+            fi
+            APP_VER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$INFO_PLIST" 2>/dev/null || true)"
+            BUILD_NUM="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$INFO_PLIST" 2>/dev/null || true)"
+          fi
+          if [[ -z "$BUNDLE_ID" ]]; then
+            echo "Could not determine bundle_id; proceeding with upload."
+            echo "skip_upload=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          uv run --no-project --with 'pyjwt>=2.9,<3' --with 'cryptography>=43' \
+            python _asc_shared/scripts/apple_upload_guard.py \
+            --bundle-id "$BUNDLE_ID" \
+            --platform "$TARGET_PLATFORM" \
+            --cooldown-minutes "${COOLDOWN_MINUTES:-60}" \
+            --version "$APP_VER" \
+            --build-number "$BUILD_NUM" \
+            --force "${FORCE_UPLOAD:-false}"
+
       - name: Export & Upload to TestFlight (ASC API Cloud-Managed Signing)
+        if: steps.upload_guard.outputs.skip_upload != 'true'
         shell: bash
         run: |
           set -euo pipefail

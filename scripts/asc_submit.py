@@ -574,6 +574,14 @@ class ASCHttpError(RuntimeError):
         self.detail = detail
 
 
+def is_state_error(detail: str) -> bool:
+    return "STATE_ERROR" in detail
+
+
+def is_transient_http_status(status: int) -> bool:
+    return status == 429 or 500 <= status < 600
+
+
 class ASCClient:
     def __init__(self, key_id: str, issuer_id: str, private_key: str) -> None:
         self._credentials = (key_id, issuer_id, private_key)
@@ -593,14 +601,24 @@ class ASCClient:
         headers = {"Authorization": f"Bearer {self.token()}", "Accept": "application/json"}
         if data is not None:
             headers["Content-Type"] = "application/json"
-        req = urllib.request.Request(url, data=data, headers=headers, method=method)
-        try:
-            with urllib.request.urlopen(req, timeout=30) as resp:
-                raw = resp.read().decode("utf-8")
-                return json.loads(raw) if raw else {}
-        except urllib.error.HTTPError as err:
-            detail = err.read().decode("utf-8", errors="replace")
-            raise ASCHttpError(err.code, method, url, detail) from err
+        for attempt in range(3):
+            req = urllib.request.Request(url, data=data, headers=headers, method=method)
+            try:
+                with urllib.request.urlopen(req, timeout=30) as resp:
+                    raw = resp.read().decode("utf-8")
+                    return json.loads(raw) if raw else {}
+            except urllib.error.HTTPError as err:
+                detail = err.read().decode("utf-8", errors="replace")
+                if is_transient_http_status(err.code) and not is_state_error(detail) and attempt < 2:
+                    time.sleep(1.5 * (attempt + 1))
+                    continue
+                raise ASCHttpError(err.code, method, url, detail) from err
+            except urllib.error.URLError:
+                if attempt < 2:
+                    time.sleep(1.5 * (attempt + 1))
+                    continue
+                raise
+        return {}
 
 
 def patch(client: ASCClient, kind: str, item_id: str, **data: Any) -> dict[str, Any]:
@@ -1147,6 +1165,13 @@ def submit_for_review(client: ASCClient, app_id: str, version_id: str, platform:
                 )
                 break
             except ASCHttpError as exc:
+                if is_state_error(exc.detail):
+                    raise ASCHttpError(
+                        exc.status,
+                        exc.method,
+                        exc.url,
+                        f"[STATE_ERROR: fail-fast, not retrying] {exc.detail}",
+                    ) from exc
                 if exc.status == 409 and "ITEM_PART_OF_ANOTHER_SUBMISSION" in exc.detail and attempt < 3:
                     time.sleep(2.0 * (attempt + 1))
                     continue
