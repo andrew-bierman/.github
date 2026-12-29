@@ -1,0 +1,82 @@
+name: Apple Metadata & Privacy Lint
+
+on:
+  workflow_call:
+    inputs:
+      metadata_dir:
+        description: Path to fastlane/metadata directory (optional if empty)
+        required: false
+        default: fastlane/metadata
+        type: string
+      privacy_manifests:
+        description: Comma-separated paths to PrivacyInfo.xcprivacy files (optional)
+        required: false
+        default: ""
+        type: string
+      scan_sources:
+        description: Comma-separated source directories to cross-check Required-Reason APIs (optional)
+        required: false
+        default: ""
+        type: string
+      strict_warnings:
+        description: Fail on metadata or privacy warnings
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout caller repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Checkout shared validator scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: andrew-bierman/.github
+          path: .shared-apple-tools
+          sparse-checkout: scripts/validate_apple_metadata.py
+          persist-credentials: false
+
+      - name: Validate App Store metadata and PrivacyInfo.xcprivacy
+        env:
+          INPUT_METADATA_DIR: ${{ inputs.metadata_dir }}
+          INPUT_PRIVACY_MANIFESTS: ${{ inputs.privacy_manifests }}
+          INPUT_SCAN_SOURCES: ${{ inputs.scan_sources }}
+          INPUT_STRICT_WARNINGS: ${{ inputs.strict_warnings }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          args=(--repo "$GITHUB_REPOSITORY")
+          if [ -n "$INPUT_METADATA_DIR" ] && [ -d "$INPUT_METADATA_DIR" ]; then
+            args+=(--metadata-dir "$INPUT_METADATA_DIR")
+          fi
+          if [ -n "$INPUT_PRIVACY_MANIFESTS" ]; then
+            IFS=',' read -ra manifests <<< "$INPUT_PRIVACY_MANIFESTS"
+            for m in "${manifests[@]}"; do
+              m_trimmed="$(printf '%s' "$m" | xargs)"
+              if [ -n "$m_trimmed" ]; then
+                args+=(--privacy-manifest "$m_trimmed")
+              fi
+            done
+          fi
+          if [ -n "$INPUT_SCAN_SOURCES" ]; then
+            IFS=',' read -ra srcs <<< "$INPUT_SCAN_SOURCES"
+            for s in "${srcs[@]}"; do
+              s_trimmed="$(printf '%s' "$s" | xargs)"
+              if [ -n "$s_trimmed" ]; then
+                args+=(--scan-sources "$s_trimmed")
+              fi
+            done
+          fi
+          if [ "$INPUT_STRICT_WARNINGS" = "true" ]; then
+            args+=(--strict-warnings)
+          fi
+          python3 .shared-apple-tools/scripts/validate_apple_metadata.py "${args[@]}"
