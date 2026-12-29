@@ -558,6 +558,11 @@ class RunTest(unittest.TestCase):
         self.assertEqual(client.attributes("/appStoreReviewDetails"), {"notes": "Hi"})
         self.assertIn("/apps/app", client.paths())
 
+    def test_state_error_fails_fast_without_retrying(self) -> None:
+        self.assertTrue(asc_submit.is_state_error('{"errors":[{"code":"STATE_ERROR.ENTITY_STATE_INVALID"}]}'))
+        self.assertFalse(asc_submit.is_transient_http_status(409))
+        self.assertTrue(asc_submit.is_transient_http_status(503))
+
 
 if __name__ == "__main__":
     unittest.main()
