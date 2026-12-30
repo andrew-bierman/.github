@@ -3,11 +3,13 @@ name: Reusable Version
 # On a pull request: check that nobody edited a version by hand.
 # On a push to the default branch: work out the next version from the merged commits and push it as a tag.
 # The default branch is never written to. See README.md.
+# No job waits for another workflow: while the ones in wait_for run, this ends, and the caller's
+# workflow_run trigger starts it again.
 on:
   workflow_call:
     inputs:
       wait_for:
-        description: "Workflow files, separated by spaces, that must pass on the merged commit before it is tagged"
+        description: "Workflow files, separated by spaces, that must pass on a commit before it is tagged. Their names go in the caller's workflow_run trigger."
         required: false
         type: string
         default: ""
@@ -37,10 +39,15 @@ jobs:
 
   release:
     name: Tag the next version
-    if: github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch
+    # A required workflow that did not pass, or ran for a pull request, has nothing to tag.
+    if: >-
+      github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch &&
+      (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event != 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name == github.repository))
     runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted","linux","x64"]') || 'ubuntu-latest' }}
-    timeout-minutes: 180 # hosted macOS runs in wait_for can queue for more than an hour
-    # One run works and the newest one waits. It covers every merge in between.
+    timeout-minutes: 15
+    # One run works and the newest one queues behind it. It covers every merge in between.
     concurrency:
       group: version-${{ github.ref }}
       cancel-in-progress: false
@@ -52,7 +59,7 @@ jobs:
       GH_REPO: ${{ github.repository }}
       DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
     steps:
-      # The branch head, not the pushed commit: other merges may have landed while this run waited.
+      # The branch head, not the pushed commit: other merges may have landed while this run queued.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.ref }}
@@ -73,38 +80,30 @@ jobs:
           version=$(python3 shared/scripts/version.py --root repo --branch "$DEFAULT_BRANCH" next)
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      - name: Wait for the required workflows on this commit
+      - name: Pick the newest commit whose required workflows passed
+        id: gate
         if: steps.next.outputs.version != '' && inputs.wait_for != ''
         shell: bash
         env:
           WAIT_FOR: ${{ inputs.wait_for }}
         run: |
           set -euo pipefail
-          sha=$(git -C repo rev-parse HEAD)
-          for workflow in $WAIT_FOR; do
-            misses=0
-            while :; do
-              # A pull request can have run on the same commit, against another base: only branch runs count.
-              state=$(gh run list --workflow "$workflow" --commit "$sha" --branch "$DEFAULT_BRANCH" --limit 20 \
-                --json status,conclusion,event --jq 'map(select(.event == "push" or .event == "workflow_dispatch")) | .[0]
-                  | if . == null then "missing" elif .status == "completed" then .conclusion else "running" end') || state=missing
-              case "$state" in
-                success) echo "$workflow passed"; break ;;
-                running) misses=0 ;;
-                missing)
-                  if ((++misses >= 10)); then
-                    echo "::error::No run of $workflow found for $sha. Check the name, or run it on $DEFAULT_BRANCH by hand and rerun this job."
-                    exit 1
-                  fi ;;
-                *) echo "::error::$workflow ended with '$state' on $sha. Nothing was tagged."; exit 1 ;;
-              esac
-              echo "waiting for $workflow"
-              sleep 30
-            done
-          done
+          caller=${GITHUB_WORKFLOW_REF#"$GITHUB_REPOSITORY/"}
+          rerun=()
+          if [ "$GITHUB_RUN_ATTEMPT" -gt 1 ]; then rerun=(--include-released); fi
+          read -ra workflows <<< "${WAIT_FOR//$'\n'/ }"
+          sha=$(python3 shared/scripts/version_gate.py --root repo --branch "$DEFAULT_BRANCH" \
+            --caller "${caller%@*}" "${rerun[@]}" "${workflows[@]}")
+          if [ -n "$sha" ]; then
+            git -C repo checkout --quiet --detach "$sha"
+            echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          else
+            echo "**Not tagged yet**: waiting for $WAIT_FOR" >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Tag the version
         id: release
+        if: steps.gate.outcome == 'skipped' || steps.gate.outputs.sha != ''
         shell: bash
         run: |
           set -euo pipefail
