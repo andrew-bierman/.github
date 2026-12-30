@@ -128,6 +128,10 @@ on:
   pull_request:
   push:
     branches: [main]
+  workflow_run: # only with wait_for: runs this again when one of them finishes
+    workflows: ["CI"] # their `name:`, one for each file in wait_for
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
@@ -135,10 +139,10 @@ jobs:
   version:
     permissions:
       contents: write # push the tag
-      actions: write # start the workflows listed under dispatch
+      actions: write # read the runs in wait_for, start the workflows under dispatch
     uses: andrew-bierman/.github/.github/workflows/version.yml@main
     with:
-      wait_for: ci.yml # optional: must pass on the merged commit before it is tagged
+      wait_for: ci.yml # optional: must pass on a commit before it is tagged
 ```
 
 and `.github/version.json`. For an app:
@@ -190,7 +194,10 @@ Merges that land close together share one run, so one tag can cover several.
 
 - A tag pushed by a workflow does not start `on: push: tags` workflows. List what should run under `dispatch`. If one cannot be started, the run fails and prints the command to start it by hand; rerunning the job also works until the next merge.
 - `git describe` on the default branch does not see these tags. Use `git tag --sort=-v:refname`.
-- `wait_for` keeps its runner busy. A private repo uses its self-hosted runner (`self-hosted`, `linux`, `x64`), so it needs a second one for the workflow it waits for.
+- `wait_for` holds no runner. The job looks once; while a workflow in it is queued or running, the job ends without a tag, and the `workflow_run` trigger starts it again. It tags the newest commit since the last tag on which all of them passed, so a later merge that is still running does not hold back an earlier one.
+- Without a `workflow_run` entry for each workflow in `wait_for` (by its `name:`), the run fails when it would have to wait, and says what to add.
+- A run fails when a required workflow failed on the branch head and no newer commit since the last tag passed. A workflow that finishes without success starts nothing.
+- If a wake-up is lost, `gh workflow run version.yml` looks again.
 
 By hand, from any clone with the full history:
 
