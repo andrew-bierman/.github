@@ -21,6 +21,15 @@ jobs:
     secrets: inherit
 ```
 
+iOS/tvOS archives are unsigned, so export only grants the entitlements already in the archive's signatures. An app with entitlements such as App Groups must ad-hoc sign them in `post_archive_cmd` (nested bundles first):
+
+```yaml
+      post_archive_cmd: |
+        APP="$ARCHIVE_PATH/Products/Applications/MyApp.app"
+        codesign --force --sign - --entitlements Widget/Widget.entitlements "$APP/PlugIns/MyWidget.appex"
+        codesign --force --sign - --entitlements App/App.entitlements "$APP"
+```
+
 ## `asc-submit.yml`
 
 Updates App Store Connect metadata, screenshots and the attached build, and optionally submits for App Review. It uses the same three secrets as above. The review contact can come from the optional secrets `ASC_REVIEW_FIRST_NAME`, `ASC_REVIEW_LAST_NAME`, `ASC_REVIEW_EMAIL` and `ASC_REVIEW_PHONE`.

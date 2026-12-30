@@ -44,6 +44,11 @@ on:
         required: false
         type: string
         default: ""
+      post_archive_cmd:
+        description: "Optional shell command to run after archiving, before export. iOS/tvOS archives are unsigned, so entitlements such as App Groups must be ad-hoc signed into $ARCHIVE_PATH here or export drops them"
+        required: false
+        type: string
+        default: ""
       xcode_version:
         description: "Optional Xcode version: unset picks highest numeric /Applications/Xcode*.app, 'latest-27' picks highest Xcode 27.x, or pass an exact version for maxim-lobanov/setup-xcode"
         required: false
@@ -261,6 +266,14 @@ jobs:
             -archivePath "$RUNNER_TEMP/build/App.xcarchive" \
             DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
             "${SIGN_ARGS[@]}"
+
+      - name: Post-archive command
+        if: inputs.post_archive_cmd != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          export ARCHIVE_PATH="$RUNNER_TEMP/build/App.xcarchive"
+          ${{ inputs.post_archive_cmd }}
 
       - name: Checkout shared upload guard
         uses: actions/checkout@v4
