@@ -209,3 +209,31 @@ python3 scripts/version.py --root ../app release --push  # what the workflow doe
 ```
 
 Run the tests with `python3 -m unittest discover -s scripts`.
+
+## `github-release.yml`
+
+Creates a GitHub Release for an existing tag. Callers must grant `contents: write` on the calling job. It only releases a tag that already exists, so pair it with [`version.yml`](#versionyml), whose `dispatch` can start the caller.
+
+```yaml
+jobs:
+  release:
+    if: github.ref_type == 'tag'
+    permissions:
+      contents: write # create the GitHub Release
+    uses: andrew-bierman/.github/.github/workflows/github-release.yml@main
+    with:
+      title: My App ${{ github.ref_name }}
+      prerelease: auto # auto | true | false
+```
+
+| Input | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `tag` | string | `""` | Existing tag to release; defaults to the tag ref the run is on. |
+| `title` | string | `""` | Release title; defaults to the generated title or the tag name. |
+| `prerelease` | string | `auto` | `auto` marks a tag containing `-` as a prerelease; `true` or `false` forces it. |
+| `notes` | string | `""` | Release notes text. |
+| `generate_notes` | boolean | `true` | Generate release notes automatically. |
+| `draft` | boolean | `false` | Save the release as a draft instead of publishing it. |
+| `dry_run` | boolean | `false` | Validate the inputs and print the `gh release create` command without creating the release. |
+
+Set `dry_run: true` to check a caller end to end (tag lookup, permissions, resolved flags) without creating a release.
