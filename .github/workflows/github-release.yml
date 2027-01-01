@@ -1,0 +1,101 @@
+name: Reusable GitHub Release
+
+# Creates a GitHub Release for an existing tag. Callers must grant `contents: write` on the
+# calling job. Nothing is tagged: pair it with version.yml, whose dispatch can start the caller.
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: "Existing tag to release (defaults to the tag ref the run is on)"
+        required: false
+        type: string
+        default: ""
+      title:
+        description: "Release title (defaults to the generated title or the tag name)"
+        required: false
+        type: string
+        default: ""
+      prerelease:
+        description: "true, false, or auto (a tag containing '-' is a prerelease)"
+        required: false
+        type: string
+        default: "auto"
+      notes:
+        description: "Release notes text (used with or without generate_notes)"
+        required: false
+        type: string
+        default: ""
+      generate_notes:
+        description: "Generate release notes automatically"
+        required: false
+        type: boolean
+        default: true
+      draft:
+        description: "Save the release as a draft instead of publishing it"
+        required: false
+        type: boolean
+        default: false
+      dry_run:
+        description: "Validate the inputs and print the gh release command without creating the release"
+        required: false
+        type: boolean
+        default: false
+
+jobs:
+  release:
+    name: Release ${{ inputs.tag || github.ref_name }}
+    runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted","linux","x64"]') || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    permissions:
+      contents: write # create the GitHub Release
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Create GitHub release
+        shell: bash
+        env:
+          TAG_INPUT: ${{ inputs.tag }}
+          TITLE_INPUT: ${{ inputs.title }}
+          PRERELEASE_INPUT: ${{ inputs.prerelease }}
+          NOTES_INPUT: ${{ inputs.notes }}
+          GENERATE_NOTES: ${{ inputs.generate_notes }}
+          DRAFT: ${{ inputs.draft }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          tag="${TAG_INPUT:-$GITHUB_REF_NAME}"
+          if [[ -z "$TAG_INPUT" && "$GITHUB_REF_TYPE" != "tag" ]]; then
+            echo "::error::Run on a tag ref or pass the tag input (got ${GITHUB_REF_TYPE} ${GITHUB_REF_NAME})."
+            exit 1
+          fi
+          if ! gh api "repos/${GH_REPO}/git/ref/tags/${tag}" >/dev/null 2>&1; then
+            echo "::error::Tag ${tag} does not exist in ${GH_REPO}."
+            exit 1
+          fi
+          case "$PRERELEASE_INPUT" in
+            auto)
+              if [[ "$tag" == *-* ]]; then prerelease=true; else prerelease=false; fi
+              ;;
+            true|false)
+              prerelease="$PRERELEASE_INPUT"
+              ;;
+            *)
+              echo "::error::prerelease must be true, false, or auto (got '${PRERELEASE_INPUT}')."
+              exit 1
+              ;;
+          esac
+          args=(release create "$tag" --verify-tag)
+          if [[ -n "$TITLE_INPUT" ]]; then args+=(--title "$TITLE_INPUT"); fi
+          if [[ -n "$NOTES_INPUT" ]]; then args+=(--notes "$NOTES_INPUT"); fi
+          if [[ "$GENERATE_NOTES" == "true" ]]; then args+=(--generate-notes); fi
+          if [[ "$prerelease" == "true" ]]; then args+=(--prerelease); fi
+          if [[ "$DRAFT" == "true" ]]; then args+=(--draft); fi
+          if [[ "$DRY_RUN" == "true" ]]; then
+            echo "Dry run: gh ${args[*]}"
+            if gh release view "$tag" >/dev/null 2>&1; then
+              echo "::notice::A release for ${tag} already exists; a real run would fail."
+            fi
+            exit 0
+          fi
+          gh "${args[@]}"
