@@ -114,6 +114,20 @@ python3 scripts/frame_asc_screenshots.py --spec path/to/screenshots.json --self-
 
 `frame_screenshots.sh` finds a Python with Pillow or makes `~/.cache/asc-screenshots/venv`. Capturing stays in each app: drive the simulator with demo data and save PNGs into `raw_dir`.
 
+## `apple-metadata-lint.yml`
+
+Validates `fastlane/metadata/` character limits, canonical Bierman Collective Privacy (`https://biermancollective.com/privacy-policy`) and GitHub Issues Support URLs, placeholder strings, `PrivacyInfo.xcprivacy` plist schemas, and static Swift/ObjC Required-Reason API coverage. See [`docs/APPLE-STORE-STANDARDS.md`](docs/APPLE-STORE-STANDARDS.md).
+
+```yaml
+jobs:
+  metadata-lint:
+    uses: andrew-bierman/.github/.github/workflows/apple-metadata-lint.yml@main
+    with:
+      metadata_dir: fastlane/metadata
+      privacy_manifests: App/PrivacyInfo.xcprivacy
+      scan_sources: App,Sources
+```
+
 ## `version.yml`
 
 Bumps the version on merge. Nobody edits a version number: a merge to the default branch works out the next one from its commits and pushes it as an annotated tag `vX.Y.Z`. Nothing is committed to the default branch, and no release is published.
