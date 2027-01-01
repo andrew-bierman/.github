@@ -1,0 +1,46 @@
+name: Bug report
+description: Report unexpected behavior, crashes, or regressions
+title: "🐛 "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to file a bug report. Please check existing issues before opening a new one, and never include secrets or credentials in logs.
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe the actual behavior and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Minimal commands, inputs, or UI steps that trigger the issue.
+      placeholder: |
+        1. Run '...'
+        2. Observe '...'
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, release tag or commit SHA, and relevant runtime/toolchain versions.
+      placeholder: |
+        - OS:
+        - Version / commit:
+        - Runtime / toolchain:
+    validations:
+      required: false
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or output
+      description: Paste relevant error output or stack traces (redacted of secrets).
+      render: shell
+    validations:
+      required: false

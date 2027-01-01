@@ -1,6 +1,137 @@
-# Reusable GitHub Actions Workflows
+# Reusable GitHub Actions Workflows & Org Defaults
 
-Shared `workflow_call` templates. Contains no secrets or account-specific values.
+Shared `workflow_call` templates and default community-health files for `andrew-bierman` repositories. Contains no secrets or account-specific values.
+
+## Reusable Workflow Catalog
+
+| Workflow | Caller `uses:` reference | Purpose | Key inputs |
+| --- | --- | --- | --- |
+| [`reusable-python-unittest.yml`](#reusable-python-unittestyml) | `uses: andrew-bierman/.github/.github/workflows/reusable-python-unittest.yml@main` | Run Python `unittest` discovery | `python-version`, `working-directory`, `test-dir`, `pattern` |
+| [`reusable-shellcheck.yml`](#reusable-shellcheckyml) | `uses: andrew-bierman/.github/.github/workflows/reusable-shellcheck.yml@main` | Lint shell scripts with ShellCheck | `paths`, `severity`, `exclude`, `shell` |
+| [`reusable-gitmoji-pr-title.yml`](#reusable-gitmoji-pr-titleyml) | `uses: andrew-bierman/.github/.github/workflows/reusable-gitmoji-pr-title.yml@main` | Enforce a leading Gitmoji on PR titles | `allow-shortcodes`, `allow-revert`, `extra-gitmojis`, `ignore-authors` |
+| [`reusable-actionlint.yml`](#reusable-actionlintyml) | `uses: andrew-bierman/.github/.github/workflows/reusable-actionlint.yml@main` | Lint GitHub Actions workflows with `actionlint` | `version`, `working-directory`, `config-file`, `ignore` |
+| [`version.yml`](#versionyml) | `uses: andrew-bierman/.github/.github/workflows/version.yml@main` | Semver tagging from merged commits | `wait_for` |
+| [`apple-testflight.yml`](#apple-testflightyml) | `uses: andrew-bierman/.github/.github/workflows/apple-testflight.yml@main` | Archive and upload Apple builds to TestFlight | `platform`, `project`/`workspace`, `scheme`, `export_options_plist`, `team_id` |
+| [`asc-submit.yml`](#asc-submityml) | `uses: andrew-bierman/.github/.github/workflows/asc-submit.yml@main` | Sync App Store Connect metadata/screenshots and submit | `platforms`, `status_only`, `upload_screenshots`, `submit_for_review` |
+
+## `reusable-python-unittest.yml`
+
+Runs `python3 -m unittest discover` with pinned actions and least-privilege `contents: read` permissions.
+
+```yaml
+jobs:
+  python-tests:
+    uses: andrew-bierman/.github/.github/workflows/reusable-python-unittest.yml@main
+    with:
+      python-version: "3.13"
+      working-directory: "."
+      test-dir: tests
+      pattern: "test_*.py"
+```
+
+| Input | Type | Default | Description |
+| --- | --- | --- | --- |
+| `python-version` | string | `"3.13"` | Python version installed by `actions/setup-python`. |
+| `working-directory` | string | `"."` | Directory relative to repo root where dependencies and tests run. |
+| `test-dir` | string | `"tests"` | Start directory passed to `unittest discover -s`. |
+| `pattern` | string | `"test*.py"` | Filename glob passed to `unittest discover -p`. |
+| `top-level-dir` | string | `""` | Optional top-level directory passed to `unittest discover -t`. |
+| `requirements-file` | string | `""` | Optional pip requirements file installed into an isolated venv before running tests. |
+| `extra-packages` | string | `""` | Optional space-separated pip specs installed into an isolated venv. |
+| `verbose` | boolean | `true` | Pass `-v` to `unittest discover`. |
+| `runner` | string | `"ubuntu-latest"` | Runner label. |
+| `timeout-minutes` | number | `15` | Job timeout in minutes. |
+
+## `reusable-shellcheck.yml`
+
+Discovers shell scripts (`*.sh`, `*.bash`, `*.ksh`, `*.dash`, plus extensionless files with a POSIX/`bash`/`dash`/`ksh`/`ash` shebang) and lints them with ShellCheck.
+
+```yaml
+jobs:
+  shellcheck:
+    uses: andrew-bierman/.github/.github/workflows/reusable-shellcheck.yml@main
+    with:
+      paths: "scripts bin"
+      severity: warning
+```
+
+| Input | Type | Default | Description |
+| --- | --- | --- | --- |
+| `paths` | string | `"."` | Space-separated files or directories to scan. |
+| `severity` | string | `"warning"` | Minimum severity (`error`, `warning`, `info`, or `style`). |
+| `exclude` | string | `""` | Optional comma-separated ShellCheck codes to exclude (e.g. `SC1091,SC2034`). |
+| `shell` | string | `""` | Optional dialect override (`sh`, `bash`, `dash`, or `ksh`). |
+| `format` | string | `"gcc"` | Output format (`gcc`, `tty`, `checkstyle`, `diff`, `json`, `json1`, `quiet`). |
+| `external-sources` | boolean | `true` | Pass `-x` so ShellCheck follows sourced files. |
+| `ignore-paths` | string | `".git node_modules .venv venv dist build"` | Space-separated directory names skipped during recursive search. |
+| `fail-on-empty` | boolean | `false` | Fail when no shell scripts are found under `paths`. |
+| `runner` | string | `"ubuntu-latest"` | Runner label. |
+| `timeout-minutes` | number | `10` | Job timeout in minutes. |
+
+## `reusable-gitmoji-pr-title.yml`
+
+Validates that pull request titles begin with a recognized Gitmoji followed by a space and subject (powered by [`scripts/check_gitmoji_title.py`](scripts/check_gitmoji_title.py)). Include `edited` in the caller's `pull_request` trigger types so renaming a PR re-runs the check.
+
+```yaml
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+jobs:
+  pr-title:
+    uses: andrew-bierman/.github/.github/workflows/reusable-gitmoji-pr-title.yml@main
+    with:
+      allow-shortcodes: true
+      ignore-authors: "dependabot[bot],renovate[bot]"
+```
+
+| Input | Type | Default | Description |
+| --- | --- | --- | --- |
+| `allow-shortcodes` | boolean | `true` | Accept `:shortcode:` Gitmoji prefixes in addition to Unicode emoji. |
+| `allow-revert` | boolean | `true` | Accept GitHub `Revert "..."` PR titles. |
+| `extra-gitmojis` | string | `""` | Optional comma- or whitespace-separated extra allowed Unicode emoji or `:shortcodes:`. |
+| `ignore-authors` | string | `"dependabot[bot],renovate[bot]"` | Author logins exempt from the title check. |
+| `title` | string | `""` | Optional explicit title override (defaults to `github.event.pull_request.title`). |
+| `runner` | string | `"ubuntu-latest"` | Runner label. |
+
+Check a title locally:
+
+```sh
+python3 scripts/check_gitmoji_title.py "✨ Add reusable workflows"
+python3 scripts/check_gitmoji_title.py --list
+```
+
+## `reusable-actionlint.yml`
+
+Downloads a SHA-256 verified [`rhysd/actionlint`](https://github.com/rhysd/actionlint) release binary (or uses a matching pre-installed binary) and lints `.github/workflows`.
+
+```yaml
+jobs:
+  actionlint:
+    uses: andrew-bierman/.github/.github/workflows/reusable-actionlint.yml@main
+    with:
+      version: "1.7.12"
+```
+
+| Input | Type | Default | Description |
+| --- | --- | --- | --- |
+| `version` | string | `"1.7.12"` | `actionlint` release version without leading `v`. |
+| `working-directory` | string | `"."` | Directory containing `.github/workflows`. |
+| `config-file` | string | `""` | Optional path to an `actionlint` config file (defaults to `.github/actionlint.yaml` if present). |
+| `ignore` | string | `""` | Optional newline-separated regular expressions passed to `actionlint -ignore`. |
+| `shellcheck` | boolean | `true` | Enable ShellCheck integration inside `actionlint`. |
+| `pyflakes` | boolean | `false` | Enable `pyflakes` integration inside `actionlint`. |
+| `runner` | string | `"ubuntu-latest"` | Runner label. |
+| `timeout-minutes` | number | `10` | Job timeout in minutes. |
+
+## Org Community-Health Defaults
+
+GitHub automatically applies these default files to `andrew-bierman` repositories that do not define their own local overrides:
+
+- [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md) — standard PR description and verification checklist.
+- [`.github/ISSUE_TEMPLATE/`](.github/ISSUE_TEMPLATE/) — YAML issue forms for bug reports (`bug_report.yml`), feature requests (`feature_request.yml`), and chooser config (`config.yml`).
+- [`CONTRIBUTING.md`](CONTRIBUTING.md) — Gitmoji + imperative commit/PR conventions and contribution workflow.
+- [`SECURITY.md`](SECURITY.md) — private vulnerability reporting policy.
 
 ## `apple-testflight.yml`
 

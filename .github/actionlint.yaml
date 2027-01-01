@@ -3,3 +3,7 @@ paths:
     ignore:
       # actionlint 1.7.12 does not know these two fields of the job context yet.
       - 'property "workflow_(repository|sha)" is not defined'
+  .github/workflows/reusable-gitmoji-pr-title.yml:
+    ignore:
+      # actionlint 1.7.12 does not know these two fields of the job context yet.
+      - 'property "workflow_(repository|sha)" is not defined'

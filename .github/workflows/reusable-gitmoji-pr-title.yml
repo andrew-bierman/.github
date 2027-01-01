@@ -1,0 +1,85 @@
+name: Reusable Gitmoji PR Title
+
+# Enforce a leading Gitmoji in pull request titles.
+# Callers should trigger on: pull_request: types: [opened, edited, reopened, synchronize].
+on:
+  workflow_call:
+    inputs:
+      allow-shortcodes:
+        description: "Accept :shortcode: Gitmoji prefixes in addition to Unicode emoji"
+        required: false
+        type: boolean
+        default: true
+      allow-revert:
+        description: 'Accept GitHub "Revert \"...\"" pull request titles'
+        required: false
+        type: boolean
+        default: true
+      extra-gitmojis:
+        description: "Optional comma- or whitespace-separated extra allowed Unicode emoji or :shortcodes:"
+        required: false
+        type: string
+        default: ""
+      ignore-authors:
+        description: "Comma- or whitespace-separated PR author logins to exempt from validation"
+        required: false
+        type: string
+        default: "dependabot[bot],renovate[bot]"
+      title:
+        description: "Optional explicit title override (defaults to github.event.pull_request.title)"
+        required: false
+        type: string
+        default: ""
+      runner:
+        description: "GitHub Actions runner label"
+        required: false
+        type: string
+        default: "ubuntu-latest"
+
+permissions:
+  contents: read
+
+jobs:
+  gitmoji-pr-title:
+    name: Gitmoji PR title
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 5
+    steps:
+      - name: Checkout shared validator
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: shared
+          sparse-checkout: scripts/check_gitmoji_title.py
+          persist-credentials: false
+
+      - name: Validate pull request title
+        shell: bash
+        env:
+          PR_TITLE: ${{ inputs.title != '' && inputs.title || github.event.pull_request.title }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          ALLOW_SHORTCODES: ${{ inputs.allow-shortcodes }}
+          ALLOW_REVERT: ${{ inputs.allow-revert }}
+          EXTRA_GITMOJIS: ${{ inputs.extra-gitmojis }}
+          IGNORE_AUTHORS: ${{ inputs.ignore-authors }}
+        run: |
+          set -euo pipefail
+          args=(shared/scripts/check_gitmoji_title.py)
+          if [[ "$ALLOW_SHORTCODES" == "true" ]]; then
+            args+=(--allow-shortcodes)
+          else
+            args+=(--no-allow-shortcodes)
+          fi
+          if [[ "$ALLOW_REVERT" == "true" ]]; then
+            args+=(--allow-revert)
+          else
+            args+=(--no-allow-revert)
+          fi
+          if [[ -n "$EXTRA_GITMOJIS" ]]; then
+            args+=(--extra-gitmojis "$EXTRA_GITMOJIS")
+          fi
+          if [[ -n "$IGNORE_AUTHORS" ]]; then
+            args+=(--ignore-authors "$IGNORE_AUTHORS")
+          fi
+          python3 "${args[@]}"
